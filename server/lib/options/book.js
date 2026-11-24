@@ -215,7 +215,10 @@ export async function tradingBook(now = new Date()) {
     for (const st of structures(r.legs)) {
       const staged = r.status === 'planned';
       const rc = price ? ruleChecks(st, price, { now, settings: s }) : { pnl_now: null, close_cost: null, dte: r2(daysTo(st.expiry, now)), checks: [] };
-      g.structures.push({ ...st, position_id: r.id, staged, source: r.source || 'manual', iv_assumed: st.legs.some((l) => !l.iv), ...rc,
+      // The P&L at the previous close (modelled the same way, a day earlier), so a day's change can be shown (Andrew's markets tile).
+      const prev = price != null && d?.quote?.change != null ? price - Number(d.quote.change) : null;
+      const pnlPrev = prev > 0 ? r2(st.net + valueNow(st, prev, new Date(now.getTime() - 86400e3))) : null;
+      g.structures.push({ ...st, position_id: r.id, staged, source: r.source || 'manual', iv_assumed: st.legs.some((l) => !l.iv), ...rc, pnl_prev: pnlPrev,
         distance: price ? st.short_strikes.map((k) => ({ ...k, pct: r2(((price - k.strike) / k.strike) * 100) })) : [] });
     }
   }

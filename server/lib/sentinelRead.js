@@ -1338,6 +1338,24 @@ def({
   },
 });
 
+// The trading book (Nov 24): one row a structure (put credit spread, iron condor ...), open and staged, priced now.
+def({
+  name: 'trading_book', mode: 'js', idType: 'text', summary: true,
+  description: "SUMMARY. Jake's Wealthsimple options book as the Trading book page shows it (lib/options/book.js): one row a structure (put or call credit spread, iron condor, debit spreads, single legs), open or staged (his plans; Money Hub never trades). symbol, sector, price (live) and day (its move); kind, label, expiry, contracts, credit or debit, max_loss, max_gain, breakevens; pnl_now and pnl_prev (at the previous close) by Black-Scholes at each leg's IV, 50% where none is known (iv_assumed); close_cost; dte; checks: his own management rules and caps in words (profit take, stop, through or near a sold strike, expiry, half-day, superficial-loss block). account_usd is the account size he set on the page. US$.",
+  fields: ['id', 'symbol', 'sector', 'price', 'day', 'kind', 'label', 'core', 'expiry', 'contracts', 'credit', 'debit', 'net', 'max_loss', 'max_gain', 'breakevens', 'pnl_now', 'pnl_prev', 'close_cost', 'dte', 'staged', 'iv_assumed', 'checks', 'account_usd'],
+  search: ['symbol', 'kind'], date: 'expiry', filters: [],
+  load: async () => {
+    const { tradingBook } = await import('./options/book.js');
+    const b = await tradingBook();
+    return b.underlyings.flatMap((g) => g.structures.map((st, i) => ({
+      id: `${st.position_id}:${st.expiry}:${st.kind}:${i}`, symbol: g.symbol, sector: g.sector, price: g.price, day: g.day,
+      kind: st.kind, label: st.label, core: st.core, expiry: st.expiry, contracts: st.contracts, credit: st.credit, debit: st.debit, net: st.net,
+      max_loss: st.max_loss, max_gain: st.max_gain, breakevens: st.breakevens, pnl_now: st.pnl_now, pnl_prev: st.pnl_prev, close_cost: st.close_cost,
+      dte: st.dte, staged: st.staged, iv_assumed: st.iv_assumed, checks: st.checks.map((c) => `${c.level}: ${c.text}`), account_usd: b.settings.account_usd,
+    })));
+  },
+});
+
 def({
   name: 'covered_call_earnings', mode: 'js', idType: 'text', summary: true,
   description: "SUMMARY. What Jake's covered-call holdings earned in each of the last five completed US sessions, newest first (id = the session date): the shares' move (the shares he holds now, from the day each position was opened, times that day's change in the close), the call and put premium in his Money Hub entries dated that day, the total, by stock. US$; usd_cad is the Bank of Canada rate for CAD.",
