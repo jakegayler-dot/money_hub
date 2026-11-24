@@ -1,0 +1,92 @@
+/* The trading book (pages/TradingBook.jsx; Nov 24). Money Hub's dark surface; gold = the simulated price and its line, the
+   faint dashed line = at expiry, violet = a sold strike, green/red = money made or lost. */
+.tb-page { max-width: 1180px; margin: 0 auto; padding: 8px 0 40px; display: grid; gap: 14px; }
+.tb-h1 { font-family: var(--font-display); font-weight: 400; font-size: 34px; margin: 0; }
+.tb-h2 { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+.tb-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.tb-top-r { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.tb-muted { color: var(--text-muted); }
+.tb-small { font-size: 12.5px; }
+.tb-mono { font-family: var(--font-mono); font-feature-settings: 'tnum'; }
+.tb-pos { color: var(--positive); }
+.tb-neg { color: var(--negative); }
+.tb-err { color: var(--negative); }
+.tb-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; min-width: 0; }
+.tb-btn { background: var(--panel-raised); border: 1px solid var(--border-strong); color: var(--text); border-radius: var(--radius-sm); padding: 7px 12px; font-size: 13px; cursor: pointer; }
+.tb-btn-gold { background: var(--gold); color: #0a0c10; border-color: var(--gold); font-weight: 600; }
+.tb-link { all: unset; cursor: pointer; color: var(--gold-bright); font-size: 12.5px; text-decoration: underline; }
+.tb-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--text-muted); }
+
+.tb-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.tb-stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.tb-stat-k { font-size: 11.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.tb-stat-v { font-size: 24px; margin-top: 2px; }
+.tb-stat-s { font-size: 12px; color: var(--text-faint); margin-top: 2px; }
+
+.tb-sim { display: grid; gap: 8px; }
+.tb-sim-row { display: grid; grid-template-columns: 130px 1fr 110px; gap: 12px; align-items: center; }
+.tb-sim-row b { text-align: right; }
+.tb-lab { font-size: 13px; color: var(--text-muted); }
+.tb-sim-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.tb-page input[type='range'] { width: 100%; accent-color: var(--gold); }
+
+.tb-und { display: grid; gap: 10px; }
+.tb-und-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.tb-sym { font-family: var(--font-mono); font-size: 20px; font-weight: 600; }
+.tb-chip { display: inline-block; font-size: 11.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-muted); vertical-align: middle; }
+.tb-chip-staged { border-color: rgba(201, 162, 39, 0.5); color: var(--gold-bright); }
+.tb-und-pnl { text-align: right; display: grid; gap: 2px; }
+.tb-slider { display: grid; grid-template-columns: 1fr 150px; gap: 12px; align-items: center; }
+.tb-slider-r { text-align: right; }
+
+.tb-chart svg { width: 100%; height: auto; display: block; cursor: crosshair; }
+.tb-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
+.tb-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.tb-sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.tb-sw-at { background: var(--gold-bright); }
+.tb-sw-exp { background: repeating-linear-gradient(90deg, #94a3b8 0 4px, transparent 4px 7px); }
+.tb-sw-k { background: #b592ff; }
+.tb-grid { stroke: var(--border-strong); stroke-width: 1; }
+.tb-zero { stroke: #94a3b8; stroke-width: 1; opacity: 0.7; }
+.tb-ax { fill: var(--text-faint); font-size: 11px; font-family: var(--font-mono); }
+.tb-kline { stroke: #b592ff; stroke-width: 1.5; stroke-dasharray: 4 4; opacity: 0.8; }
+.tb-exp { fill: none; stroke: #94a3b8; stroke-width: 1.75; stroke-dasharray: 5 4; }
+.tb-at { fill: none; stroke: var(--gold-bright); stroke-width: 2.5; stroke-linejoin: round; }
+.tb-now { stroke: var(--text); stroke-width: 1; opacity: 0.45; }
+.tb-simline { stroke: var(--gold-bright); stroke-width: 1.5; opacity: 0.9; }
+.tb-dot { fill: var(--gold-bright); stroke: var(--panel); stroke-width: 2; }
+.tb-dotlab { fill: var(--text); font-size: 12px; font-family: var(--font-mono); }
+
+.tb-rows { display: grid; gap: 8px; }
+.tb-row { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 6px; }
+.tb-staged { opacity: 0.85; }
+.tb-row-main { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(6, minmax(80px, 1fr)); gap: 10px; align-items: start; }
+.tb-fig-k { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.04em; }
+.tb-fig-v { font-size: 13.5px; }
+.tb-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+.tb-check-chip { font-size: 12px; padding: 4px 9px; border-radius: 7px; border: 1px solid var(--border-strong); color: var(--text-muted); line-height: 1.35; }
+.tb-good { border-color: rgba(62, 207, 142, 0.45); color: var(--positive); }
+.tb-warn { border-color: rgba(201, 162, 39, 0.5); color: var(--gold-bright); }
+.tb-bad { border-color: rgba(229, 72, 77, 0.55); color: #ff8a8d; }
+.tb-info { color: var(--text-muted); }
+
+.tb-caps { display: grid; gap: 8px; margin: 10px 0; }
+.tb-cap-k { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-muted); gap: 10px; }
+.tb-bar { height: 7px; background: var(--panel-raised); border-radius: 4px; overflow: hidden; margin-top: 3px; }
+.tb-bar-in { height: 100%; background: var(--positive); border-radius: 4px; }
+.tb-near { background: var(--gold); }
+.tb-over { background: var(--negative); }
+.tb-fields { display: flex; gap: 10px; flex-wrap: wrap; }
+.tb-field { display: grid; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.tb-field input { width: 130px; }
+
+@media (max-width: 760px) {
+  .tb-row-main { grid-template-columns: 1fr 1fr; }
+  .tb-row-name { grid-column: 1 / -1; }
+  .tb-sim-row { grid-template-columns: 1fr 90px; }
+  .tb-sim-row .tb-lab { grid-column: 1 / -1; }
+  .tb-slider { grid-template-columns: 1fr; }
+  .tb-slider-r { text-align: left; }
+  .tb-h1 { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) { .tb-page * { transition: none !important; } }

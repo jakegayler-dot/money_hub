@@ -15,6 +15,7 @@ import { toISODate } from '../lib/dates.js';
 import { usdCad } from '../lib/options/fx.js';
 import { getRules, saveRules, scan, plan, strikes, legPrice, spreads, alertFeed, alertsSeen, dataStatus, saveToken, positions, positionFields, lastSync, WIDE } from '../lib/options/desk.js';
 import { optionCash, saveSource, tagEntry, untagEntry, insurance } from '../lib/options/cash.js';
+import { tradingBook, saveBookSettings } from '../lib/options/book.js';
 
 const router = Router();
 const sym = (s) => {
@@ -66,6 +67,9 @@ router.put('/cash/source', ah(async (req, res) => { await saveSource(req.body ||
 router.put('/cash/:id', ah(async (req, res) => { try { res.json(await tagEntry(req.params.id, req.body || {})); } catch (e) { fail(res, e); } }));
 router.delete('/cash/:id', ah(async (req, res) => res.json(await untagEntry(req.params.id))));
 
+// The trading book (Nov 24): every open and staged position sorted into its structures, priced, against his caps and rules.
+router.get('/book', ah(async (req, res) => res.json(await tradingBook())));
+router.put('/book/settings', ah(async (req, res) => { try { await saveBookSettings(req.body || {}); res.json(await tradingBook()); } catch (e) { fail(res, e); } }));
 router.get('/sync', ah(async (req, res) => res.json(await lastSync())));
 router.get('/positions', ah(async (req, res) => { try { res.json(await positions()); } catch (e) { fail(res, e); } }));
 router.post('/positions', ah(async (req, res) => {

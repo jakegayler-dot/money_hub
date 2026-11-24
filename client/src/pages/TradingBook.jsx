@@ -1,0 +1,240 @@
+// The trading book (Jake, Nov 24: "a dedicated trading book section on moneyhub, with the ability to simulate returns by sliding
+// the price ticker on each stock in the position"; his options income brief). Every open (and staged) position sorted into what
+// it is, priced, checked against his management rules and his sizing caps; each stock has a price slider and the whole book a
+// date slider and a move-everything slider, and the P&L is worked here, live, by Black-Scholes at each leg's implied volatility
+// (50% when none is known, said). Money in US$, as the account is. Nothing here trades: staged positions are his plans.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { send, usd, pctS, day, when } from './ccFormat.js';
+import './tradingBook.css';
+
+const RATE = 0.04; // as the server prices (strategy.js)
+const DAY = 86400e3;
+function erf(x) { const s = Math.sign(x); const a = Math.abs(x); const t = 1 / (1 + 0.3275911 * a);
+  return s * (1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-a * a)); }
+const ncdf = (x) => 0.5 * (1 + erf(x / Math.SQRT2));
+function bs(type, S, K, T, v) {
+  if (!(T > 0) || !(v > 0) || !(S > 0)) return Math.max(0, type === 'call' ? S - K : K - S);
+  const s = v * Math.sqrt(T); const d1 = (Math.log(S / K) + (RATE + (v * v) / 2) * T) / s; const d2 = d1 - s; const disc = K * Math.exp(-RATE * T);
+  return type === 'call' ? S * ncdf(d1) - disc * ncdf(d2) : disc * ncdf(-d2) - S * ncdf(-d1);
+}
+// the close on an expiry day, New York time (4 pm, 1 pm on a half-day)
+const nyHour = (ms) => Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date(ms)));
+const closeOf = (expiry, half) => { const noon = Date.parse(`${expiry}T12:00:00Z`); const off = 12 - nyHour(noon); return Date.parse(`${expiry}T${half[expiry] ? '13' : '16'}:00:00Z`) + off * 3600e3; };
+/** A structure's P&L in US$ at price S at time `at` (ms). */
+const pnlAt = (st, S, at, half) => st.net + st.legs.reduce((t, l) => t + (l.side === 'long' ? 1 : -1) * bs(l.type, S, l.strike, Math.max(0, closeOf(l.expiry, half) - at) / (365 * DAY), l.iv || 0.5) * l.contracts * 100, 0);
+const held = (st, S) => st.net + st.legs.reduce((t, l) => t + (l.side === 'long' ? 1 : -1) * Math.max(0, l.type === 'call' ? S - l.strike : l.strike - S) * l.contracts * 100, 0);
+const sgn = (n) => (n > 0.5 ? 'tb-pos' : n < -0.5 ? 'tb-neg' : '');
+const money = (n) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0.5 ? '+' : ''}${usd(n)}`);
+
+export default function TradingBook() {
+  const [b, setB] = useState(null);
+  const [err, setErr] = useState(null);
+  const [px, setPx] = useState({});      // symbol → simulated price
+  const [all, setAll] = useState(0);     // move everything, %
+  const [ahead, setAhead] = useState(0); // days from now
+  const [staged, setStaged] = useState(true);
+  const [showSet, setShowSet] = useState(false);
+  const load = useCallback(() => send('GET', '/api/options/book').then((d) => { setB(d); setErr(null); }).catch((e) => setErr(e.message)), []);
+  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+
+  const half = useMemo(() => Object.fromEntries((b?.half_days || []).map((h) => [h.date, h.closes_ny])), [b]);
+  const now = Date.now();
+  const lastExpiry = useMemo(() => (b ? b.underlyings.flatMap((g) => g.structures).map((s) => s.expiry).sort().at(-1) : null), [b]);
+  const maxAhead = lastExpiry ? Math.max(0, Math.ceil((closeOf(lastExpiry, half) - now) / DAY)) : 0;
+  const at = Math.min(now + ahead * DAY, lastExpiry ? closeOf(lastExpiry, half) : now);
+
+  if (err && !b) return <div className="tb-page"><h1 className="tb-h1">Trading book</h1><div className="tb-card tb-err">Couldn't load the book: {err}</div></div>;
+  if (!b) return <div className="tb-page"><h1 className="tb-h1">Trading book</h1><div className="tb-card tb-muted">Loading…</div></div>;
+
+  const groups = b.underlyings.map((g) => ({ ...g, structures: g.structures.filter((s) => staged || !s.staged) })).filter((g) => g.structures.length);
+  const simPrice = (g) => (px[g.symbol] != null ? px[g.symbol] : g.price ? g.price * (1 + all / 100) : null);
+  let nowTot = 0; let simTot = 0; let theta = 0; let worst = 0;
+  for (const g of groups) for (const s of g.structures) {
+    if (!g.price) continue;
+    nowTot += pnlAt(s, g.price, now, half); simTot += pnlAt(s, simPrice(g), at, half);
+    theta += pnlAt(s, g.price, now + DAY, half) - pnlAt(s, g.price, now, half);
+    worst += s.max_loss || 0;
+  }
+  const caps = staged ? b.caps_with_staged : b.caps;
+  const anyAssumed = groups.some((g) => g.structures.some((s) => s.iv_assumed));
+  const reset = () => { setPx({}); setAll(0); setAhead(0); };
+
+  return (
+    <div className="tb-page">
+      <div className="tb-top">
+        <div>
+          <h1 className="tb-h1">Trading book</h1>
+          <div className="tb-muted tb-small">Prices {when(b.as_of)} · account {usd(b.settings.account_usd)} · US$ throughout{anyAssumed ? ' · option values at an assumed 50% volatility where no quote' : ''}</div>
+        </div>
+        <div className="tb-top-r">
+          <label className="tb-check"><input type="checkbox" checked={staged} onChange={(e) => setStaged(e.target.checked)} /> Include staged ({b.totals.staged})</label>
+          <button className="tb-btn" onClick={() => setShowSet((v) => !v)}>Settings</button>
+        </div>
+      </div>
+
+      <div className="tb-stats">
+        <Stat k="P&L now" v={money(nowTot)} cls={sgn(nowTot)} sub="what closing everything would bring, by model" />
+        <Stat k="P&L simulated" v={money(simTot)} cls={sgn(simTot)} sub={`${all ? `everything ${pctS(all)}` : 'at the sliders'}${ahead ? `, ${day(new Date(at).toISOString().slice(0, 10))}` : ', today'}`} />
+        <Stat k="Time decay" v={money(theta)} cls={sgn(theta)} sub="a day, at today's prices" />
+        <Stat k="Most it can lose" v={usd(worst)} sub={`uses ${caps.caps.total ? Math.round((caps.total / caps.caps.total) * 100) : 0}% of your cap (${b.settings.total_pct}% of the account, ${usd(caps.caps.total)})`} />
+      </div>
+
+      <div className="tb-card tb-sim">
+        <div className="tb-sim-row">
+          <span className="tb-lab">Move everything</span>
+          <input type="range" min="-30" max="30" step="0.5" value={all} onChange={(e) => { setAll(Number(e.target.value)); setPx({}); }} aria-label="Move every stock by a percentage" />
+          <b className={`tb-mono ${sgn(all * 100)}`}>{pctS(all)}</b>
+        </div>
+        <div className="tb-sim-row">
+          <span className="tb-lab">Date</span>
+          <input type="range" min="0" max={maxAhead} step="1" value={Math.min(ahead, maxAhead)} onChange={(e) => setAhead(Number(e.target.value))} aria-label="Days ahead" />
+          <b className="tb-mono">{ahead ? day(new Date(at).toISOString().slice(0, 10)) : 'Today'}</b>
+        </div>
+        <div className="tb-sim-foot"><span className="tb-muted tb-small">Risk-off: slide everything down together. Each stock has its own slider below.</span>
+          {(all || ahead || Object.keys(px).length > 0) && <button className="tb-link" onClick={reset}>Back to now</button>}</div>
+      </div>
+
+      {groups.map((g) => <Underlying key={g.symbol} g={g} sim={simPrice(g)} setSim={(v) => setPx((p) => ({ ...p, [g.symbol]: v }))} at={at} now={now} half={half} />)}
+      {!groups.length && <div className="tb-card tb-muted">No open positions{!staged && b.totals.staged ? ' (staged ones are hidden)' : ''}.</div>}
+
+      <Caps caps={caps} settings={b.settings} staged={staged} />
+      {showSet && <Settings b={b} onSaved={(d) => setB(d)} />}
+    </div>
+  );
+}
+
+function Stat({ k, v, sub, cls = '' }) {
+  return <div className="tb-stat"><div className="tb-stat-k">{k}</div><div className={`tb-stat-v tb-mono ${cls}`}>{v}</div>{sub && <div className="tb-stat-s">{sub}</div>}</div>;
+}
+
+function Underlying({ g, sim, setSim, at, now, half }) {
+  const strikes = g.structures.flatMap((s) => s.legs.map((l) => l.strike));
+  const lo = Math.min(g.price || strikes[0], ...strikes) * 0.85; const hi = Math.max(g.price || strikes[0], ...strikes) * 1.15;
+  const step = g.price > 200 ? 0.5 : g.price > 50 ? 0.1 : 0.05;
+  const sp = sim ?? g.price;
+  const movePct = g.price ? ((sp - g.price) / g.price) * 100 : 0;
+  const simTot = g.structures.reduce((t, s) => t + pnlAt(s, sp, at, half), 0);
+  const nowTot = g.structures.reduce((t, s) => t + pnlAt(s, g.price, now, half), 0);
+  return (
+    <section className="tb-card tb-und">
+      <div className="tb-und-head">
+        <div>
+          <span className="tb-sym">{g.symbol}</span> <span className="tb-chip">{g.sector}</span>
+          <div className="tb-small tb-muted">{usd(g.price, 2)}{g.day && <span className={sgn(g.day.change_pct * 100)}> {pctS(g.day.change_pct)} today</span>}</div>
+        </div>
+        <div className="tb-und-pnl">
+          <div className="tb-small tb-muted">Now <b className={`tb-mono ${sgn(nowTot)}`}>{money(nowTot)}</b></div>
+          <div className="tb-small tb-muted">At {usd(sp, 2)} <b className={`tb-mono ${sgn(simTot)}`}>{money(simTot)}</b></div>
+        </div>
+      </div>
+      <div className="tb-slider">
+        <input type="range" min={lo.toFixed(2)} max={hi.toFixed(2)} step={step} value={sp} onChange={(e) => setSim(Number(e.target.value))} aria-label={`${g.symbol} price`} />
+        <div className="tb-slider-r"><b className="tb-mono">{usd(sp, 2)}</b> <span className={`tb-small ${sgn(movePct * 100)}`}>{pctS(movePct)}</span></div>
+      </div>
+      <Payoff g={g} sp={sp} at={at} now={now} half={half} lo={lo} hi={hi} onPick={setSim} />
+      <div className="tb-rows">
+        {g.structures.map((s, i) => <StructureRow key={i} s={s} price={g.price} sp={sp} at={at} now={now} half={half} />)}
+      </div>
+    </section>
+  );
+}
+
+function Payoff({ g, sp, at, now, half, lo, hi, onPick }) {
+  const W = 760, H = 220, L = 58, R = 12, T = 12, B = 26;
+  const n = 120;
+  const xs = Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
+  const atLine = xs.map((S) => g.structures.reduce((t, s) => t + pnlAt(s, S, at, half), 0));
+  const exp = xs.map((S) => g.structures.reduce((t, s) => t + held(s, S), 0));
+  const all = [...atLine, ...exp, 0];
+  let yLo = Math.min(...all), yHi = Math.max(...all); const pad = (yHi - yLo) * 0.08 || 10; yLo -= pad; yHi += pad;
+  const x = (S) => L + ((S - lo) / (hi - lo)) * (W - L - R);
+  const y = (v) => T + ((yHi - v) / (yHi - yLo)) * (H - T - B);
+  const path = (vs) => vs.map((v, i) => `${i ? 'L' : 'M'}${x(xs[i]).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const ticks = []; const raw = (yHi - yLo) / 4; const mag = 10 ** Math.floor(Math.log10(raw)); const st = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+  for (let t = Math.ceil(yLo / st) * st; t <= yHi; t += st) ticks.push(t);
+  const shorts = [...new Set(g.structures.flatMap((s) => s.short_strikes.map((k) => k.strike)))].sort((a, b) => a - b);
+  // strike labels closer than ~34 px step down a row so they don't print over each other
+  const labelY = shorts.map((k, i) => (i && x(k) - x(shorts[i - 1]) < 34 ? 1 : 0)).map((row, i, rows) => (row && rows[i - 1] ? 0 : row));
+  const simV = g.structures.reduce((t, s) => t + pnlAt(s, sp, at, half), 0);
+  const pick = (e) => { const r = e.currentTarget.getBoundingClientRect(); const px = ((e.clientX - r.left) / r.width) * W; const S = lo + ((px - L) / (W - L - R)) * (hi - lo); if (S >= lo && S <= hi) onPick(Number(S.toFixed(2))); };
+  return (
+    <div className="tb-chart">
+      <div className="tb-legend"><span><i className="tb-sw tb-sw-at" />{at > now + 3600e3 ? `On ${day(new Date(at).toISOString().slice(0, 10))}` : 'Today'}</span><span><i className="tb-sw tb-sw-exp" />At expiry</span><span><i className="tb-sw tb-sw-k" />Sold strikes</span></div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${g.symbol} profit and loss by price`} onClick={pick}>
+        {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? 'tb-zero' : 'tb-grid'} /><text x={L - 6} y={y(t) + 4} textAnchor="end" className="tb-ax">{t < 0 ? '−' : ''}${Math.abs(Math.round(t)).toLocaleString('en-US')}</text></g>)}
+        {shorts.map((k, i) => <g key={k}><line x1={x(k)} x2={x(k)} y1={T} y2={H - B} className="tb-kline" /><text x={x(k)} y={labelY[i] ? T + 10 : H - 8} textAnchor="middle" className="tb-ax">{k}</text></g>)}
+        <path d={path(exp)} className="tb-exp" />
+        <path d={path(atLine)} className="tb-at" />
+        {g.price && <line x1={x(g.price)} x2={x(g.price)} y1={T} y2={H - B} className="tb-now" />}
+        <line x1={x(sp)} x2={x(sp)} y1={T} y2={H - B} className="tb-simline" />
+        <circle cx={x(sp)} cy={y(simV)} r="5" className="tb-dot" />
+        <text x={Math.min(x(sp) + 8, W - R - 90)} y={Math.max(T + 12, y(simV) - 8)} className="tb-dotlab">{money(simV)}</text>
+      </svg>
+      <div className="tb-small tb-muted">Tap the chart to put the price there. The thin white line is today's price.</div>
+    </div>
+  );
+}
+
+function StructureRow({ s, price, sp, at, now, half }) {
+  const pNow = price ? pnlAt(s, price, now, half) : null;
+  const pSim = pnlAt(s, sp, at, half);
+  const dte = Math.max(0, (closeOf(s.expiry, half) - now) / DAY);
+  return (
+    <div className={`tb-row${s.staged ? ' tb-staged' : ''}`}>
+      <div className="tb-row-main">
+        <div className="tb-row-name"><b>{s.label}</b>{s.contracts > 1 ? ` ×${s.contracts}` : ''} {s.staged && <span className="tb-chip tb-chip-staged">Staged</span>}
+          <div className="tb-small tb-muted">{s.legs.map((l) => `${l.side === 'long' ? '+' : '−'}${l.strike}${l.type === 'put' ? 'P' : 'C'}`).join(' / ')} · {day(s.expiry)} ({dte < 1 ? `${Math.round(dte * 24)} h` : `${dte.toFixed(1)} d`})</div>
+        </div>
+        <Fig k={s.credit ? 'Credit' : 'Debit'} v={usd(s.credit || s.debit)} />
+        <Fig k="Max loss" v={s.max_loss == null ? 'No limit' : usd(s.max_loss)} cls={s.max_loss == null ? 'tb-neg' : ''} />
+        <Fig k="Max gain" v={s.max_gain == null ? 'No limit' : usd(s.max_gain)} />
+        <Fig k="Now" v={money(pNow)} cls={sgn(pNow)} />
+        <Fig k="Simulated" v={money(pSim)} cls={sgn(pSim)} />
+        <Fig k="To sold strikes" v={s.short_strikes.length && price ? s.short_strikes.map((k) => `${k.strike}${k.type === 'put' ? 'P' : 'C'} ${pctS(((price - k.strike) / k.strike) * 100)}`).join(', ') : '—'} />
+      </div>
+      {s.breakevens?.length > 0 && <div className="tb-small tb-muted">Breakeven at expiry {s.breakevens.map((x) => usd(x, 2)).join(' and ')}{s.iv_assumed ? ' · volatility assumed 50%' : ''}</div>}
+      {s.checks?.length > 0 && <div className="tb-checks">{s.checks.map((c, i) => <span key={i} className={`tb-check-chip tb-${c.level}`}>{c.text}</span>)}</div>}
+    </div>
+  );
+}
+const Fig = ({ k, v, cls = '' }) => <div className="tb-fig"><div className="tb-fig-k">{k}</div><div className={`tb-fig-v tb-mono ${cls}`}>{v}</div></div>;
+
+function Caps({ caps, settings, staged }) {
+  const bar = (label, used, limit) => {
+    const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
+    return <div className="tb-cap" key={label}><div className="tb-cap-k"><span>{label}</span><span className="tb-mono">{usd(used)} / {usd(limit)}</span></div>
+      <div className="tb-bar"><div className={`tb-bar-in${used > limit ? ' tb-over' : pct > 80 ? ' tb-near' : ''}`} style={{ width: `${pct}%` }} /></div></div>;
+  };
+  return (
+    <section className="tb-card">
+      <div className="tb-h2">Against your caps {staged ? '(with staged)' : '(open only)'}</div>
+      <div className="tb-small tb-muted">Max loss, on an account of {usd(caps.account_usd)}: the book {settings.total_pct}%, one position {settings.position_pct}% ({usd(caps.caps.position)}), one underlying {settings.underlying_pct}%, one sector {settings.sector_pct}%.</div>
+      <div className="tb-caps">
+        {bar('The whole book', caps.total, caps.caps.total)}
+        {caps.by_underlying.map((u) => bar(u.symbol, u.used, caps.caps.underlying))}
+        {caps.by_sector.map((u) => bar(`${u.sector} (sector)`, u.used, caps.caps.sector))}
+      </div>
+      {caps.breaches.length > 0 ? <div className="tb-checks">{caps.breaches.map((x, i) => <span key={i} className="tb-check-chip tb-bad">Over the {x.cap} cap: {x.what}{x.used != null ? ` ${usd(x.used)} of ${usd(x.limit)}` : ''}</span>)}</div>
+        : <div className="tb-small tb-pos">Inside every cap.</div>}
+    </section>
+  );
+}
+
+function Settings({ b, onSaved }) {
+  const s = b.settings;
+  const [f, setF] = useState({ account_usd: s.account_usd, total_pct: s.total_pct, position_pct: s.position_pct, underlying_pct: s.underlying_pct, sector_pct: s.sector_pct });
+  const [sec, setSec] = useState(Object.fromEntries(b.underlyings.map((g) => [g.symbol, g.sector])));
+  const [msg, setMsg] = useState(null);
+  const save = () => send('PUT', '/api/options/book/settings', { ...f, sectors: sec }).then((d) => { onSaved(d); setMsg('Saved.'); }).catch((e) => setMsg(e.message));
+  const num = (k, label) => <label className="tb-field" key={k}><span>{label}</span><input type="number" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
+  return (
+    <section className="tb-card">
+      <div className="tb-h2">Settings</div>
+      <div className="tb-fields">{num('account_usd', 'Account (US$)')}{num('total_pct', 'Book cap %')}{num('position_pct', 'Position cap %')}{num('underlying_pct', 'Underlying cap %')}{num('sector_pct', 'Sector cap %')}</div>
+      <div className="tb-small tb-muted" style={{ margin: '10px 0 6px' }}>Sectors</div>
+      <div className="tb-fields">{Object.keys(sec).map((k) => <label className="tb-field" key={k}><span>{k}</span><input value={sec[k]} onChange={(e) => setSec({ ...sec, [k]: e.target.value })} /></label>)}</div>
+      {s.blocks?.length > 0 && <div className="tb-small tb-muted" style={{ marginTop: 10 }}>Blocked: {s.blocks.map((x) => `${x.symbol} until ${day(x.until)} (${x.why})`).join(' · ')}</div>}
+      <div style={{ marginTop: 12, display: 'flex', gap: 10, alignItems: 'center' }}><button className="tb-btn tb-btn-gold" onClick={save}>Save</button>{msg && <span className="tb-small tb-muted">{msg}</span>}</div>
+    </section>
+  );
+}
