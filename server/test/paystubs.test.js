@@ -235,3 +235,26 @@ test('a deduction\'s type can be set by its label, on every stub and from then o
   const r2 = await saveStub(next);
   assert.equal((await one('SELECT deductions FROM paystubs WHERE id = $1', [r2.id])).deductions[0].type, 'union_dues');
 });
+
+test("a stub entered by hand is filed like any other (Nov 30: his employer's payroll calculator printout had no way in)", async () => {
+  const express = (await import('express')).default;
+  const router = (await import('../routes/paystubs.js')).default;
+  const app = express(); app.use(express.json()); app.use('/api/paystubs', router);
+  const server = app.listen(0); const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const pay = '2025-11-28';
+    await deposit(joint, pay, 1261.47);
+    const post = (b) => fetch(`${base}/api/paystubs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    const stub = { owner: 'jake', employer: 'Leather River', pay_date: pay, gross: 1346.15, net: 1261.47, notes: 'payroll calculator printout',
+      deductions: [{ type: 'cpp', amount: 62.74 }, { type: 'ei', amount: 21.94 }],
+      document: { mime: 'image/jpeg', base64: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString('base64') } };
+    const r = await post(stub); const b = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(b));
+    assert.equal(b.matched_deposit, true);
+    assert.deepEqual(b.warnings, []);
+    const row = await one('SELECT owner, source, gross, doc_mime FROM paystubs WHERE id = $1', [b.id]);
+    assert.equal(row.owner, 'jake'); assert.equal(row.source, 'manual'); assert.equal(Number(row.gross), 1346.15); assert.equal(row.doc_mime, 'image/jpeg');
+    const bad = await post({ ...stub, net: null });
+    assert.equal(bad.status, 422);
+  } finally { server.close(); }
+});

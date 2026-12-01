@@ -98,6 +98,17 @@ router.get('/', ah(async (req, res) => {
   await matchAllStubs().catch((e) => console.error('Paystub matching failed:', e.message));
   res.json(await paystubSummary(query(req.query)));
 }));
+// Entered by hand (Nov 30: a stub the reader can't take, or one he types from the slip): the ingest fields as JSON, owner
+// in the body, optionally the document { mime, base64 }. Filed like any other: matched to the deposit of its net pay.
+router.post('/', express.json({ limit: '15mb' }), ah(async (req, res) => {
+  const raw = req.body || {};
+  const { stub, warnings, error } = normalizeStub({ ...raw, source: raw.source || 'manual', owner: OWNERS.includes(raw.owner) ? raw.owner : query(req.query).owner });
+  if (error) return res.status(422).json({ error });
+  const doc = docFrom(raw.document);
+  if (doc?.error) return res.status(422).json({ error: doc.error });
+  const r = await saveStub(stub, warnings, doc);
+  res.json({ id: r.id, updated: r.updated, matched_deposit: !!r.matched_transaction_id, warnings, employer: stub.employer, pay_date: stub.pay_date, net: stub.net });
+}));
 router.post('/match', ah(async (req, res) => res.json({ matched: await matchAllStubs() })));
 // What a deduction is, by its label as printed ("STF fees" → union dues): every stub with it, and every one saved from now on.
 router.put('/label-type', ah(async (req, res) => {

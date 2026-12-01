@@ -6,9 +6,13 @@ import { normalizeStub, saveStub, DEDUCTION_TYPES } from './paystubs.js';
 
 const MODEL = process.env.PAYSTUB_MODEL || process.env.RECEIPT_MODEL || 'claude-sonnet-5-5';
 
-const PROMPT = (owner) => `This is a Canadian paystub (pay statement) for ${owner === 'jake' ? 'Jake' : 'Ashley'} Gayler. Read it and call record_paystub with what it PRINTS. Never calculate or guess a figure: leave out anything the stub doesn't show.
+// Nov 30 (Jake's own pay: his employer gives him a payroll calculator's printout, gross, CPP, EI and net for the pay, not a
+// formal statement of earnings, and the reader had refused it, so July to November never went in): any document that sets out
+// one pay (a pay statement, a pay advice, a cheque stub, a payroll or payroll-deduction calculator's printout for that pay, a
+// handwritten pay slip) is a paystub here. Only a document with no pay for a period on it is refused.
+const PROMPT = (owner) => `This is a Canadian paystub for ${owner === 'jake' ? 'Jake' : 'Ashley'} Gayler: any document that sets out one pay counts (a pay statement or advice, a cheque stub, a payroll or payroll-deduction calculator's printout or screenshot for that pay, a handwritten pay slip). Read it and call record_paystub with what it PRINTS. Never calculate or guess a figure: leave out anything the stub doesn't show.
 {
-  "is_paystub": <false if this isn't a paystub or pay statement>,
+  "is_paystub": <true when it shows a pay: gross or net with the deductions taken. false ONLY when it shows no pay at all (a receipt, a bill, a bank statement). A calculator printout is true: say "payroll calculator printout" in notes>,
   "employer": <who paid it, as printed>,
   "pay_date": <the date paid / cheque or deposit date, "YYYY-MM-DD">,
   "period_start": <pay period start "YYYY-MM-DD", or null>,

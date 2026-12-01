@@ -181,6 +181,81 @@ function LabelRow({ l, onType }) {
   );
 }
 
+// Enter by hand (Jake, Nov 30: his employer's payroll calculator printout had been refused by the reader, and there was no
+// other way in). The stub's figures as printed, the deductions a line each, the photo or PDF optional; filed like any other
+// and matched to the deposit of its net pay.
+const blankLine = () => ({ type: 'income_tax', amount: '' });
+function ManualStub({ owner, onDone, onCancel }) {
+  const [f, setF] = useState({ employer: '', pay_date: '', period_start: '', period_end: '', gross: '', net: '', notes: '' });
+  const [lines, setLines] = useState([{ type: 'cpp', amount: '' }, { type: 'ei', amount: '' }]);
+  const [file, setFile] = useState(null);
+  const [err, setErr] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const taken = lines.reduce((a, l) => a + (Number(l.amount) || 0), 0);
+  const left = Number(f.gross) ? Math.round((Number(f.gross) - taken) * 100) / 100 : null;
+  const save = async (e) => {
+    e.preventDefault();
+    setErr(null); setSaving(true);
+    try {
+      let document;
+      if (file) {
+        const { body, type } = await uploadBody(file);
+        const buf = new Uint8Array(await new Response(body).arrayBuffer());
+        let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+        document = { mime: type, base64: btoa(bin) };
+      }
+      const body = {
+        owner, ...f, period_start: f.period_start || null, period_end: f.period_end || null,
+        gross: Number(f.gross), net: Number(f.net),
+        deductions: lines.filter((l) => Number(l.amount)).map((l) => ({ type: l.type, label: TYPE_LABEL[l.type], amount: Number(l.amount) })),
+        document,
+      };
+      const r = await fetch('/api/paystubs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const b = await r.json().catch(() => ({}));
+      if (!r.ok) { setErr(b.error || `HTTP ${r.status}`); return; }
+      onDone(`Added: ${b.employer} ${b.pay_date}, net ${cents(b.net)}${b.matched_deposit ? ' (deposit found and booked)' : ' (no deposit yet: it matches when the statement comes in)'}${b.warnings?.length ? `. ${b.warnings.join(' ')}` : ''}.`);
+    } catch (x) {
+      setErr(x.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="card paystub-manual" onSubmit={save}>
+      <div className="paystub-manual-grid">
+        <label>Employer<input required value={f.employer} onChange={set('employer')} /></label>
+        <label>Paid on<input required type="date" value={f.pay_date} onChange={set('pay_date')} /></label>
+        <label>Period from<input type="date" value={f.period_start} onChange={set('period_start')} /></label>
+        <label>Period to<input type="date" value={f.period_end} onChange={set('period_end')} /></label>
+        <label>Gross<input required inputMode="decimal" value={f.gross} onChange={set('gross')} placeholder="0.00" /></label>
+        <label>Net (deposited)<input required inputMode="decimal" value={f.net} onChange={set('net')} placeholder={left != null ? String(left) : '0.00'} /></label>
+      </div>
+      <div className="paystub-manual-lines">
+        <span className="page-meta">Deductions</span>
+        {lines.map((l, i) => (
+          <span key={i} className="paystub-manual-line">
+            <select aria-label="Deduction" value={l.type} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, type: e.target.value } : x)))}>
+              {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <input aria-label="Amount" inputMode="decimal" value={l.amount} placeholder="0.00" onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))} />
+            <button type="button" className="secondary small" onClick={() => setLines(lines.filter((_, j) => j !== i))} aria-label="Remove this deduction">×</button>
+          </span>
+        ))}
+        <button type="button" className="secondary small" onClick={() => setLines([...lines, blankLine()])}>+ Add a deduction</button>
+        {left != null && <span className="page-meta">Gross less these: {cents(left)}</span>}
+      </div>
+      <label className="paystub-manual-wide">Notes<input value={f.notes} onChange={set('notes')} placeholder="e.g. payroll calculator printout" /></label>
+      <label className="paystub-manual-wide">The stub (optional)<input type="file" accept="application/pdf,.pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+      {err && <p className="review-error" style={{ margin: 0 }}>{err}</p>}
+      <span className="paystub-manual-actions">
+        <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save the stub'}</button>
+        <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
+      </span>
+    </form>
+  );
+}
+
 export default function Paystubs() {
   const [owner, setOwner] = useState('ashley');
   const [year, setYear] = useState(new Date().getFullYear());
@@ -191,6 +266,7 @@ export default function Paystubs() {
   const [open, setOpen] = useState(null);
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
+  const [byHand, setByHand] = useState(false);
   const fileRef = useRef(null);
 
   const load = () => {
@@ -296,8 +372,10 @@ export default function Paystubs() {
           </select>
           <input ref={fileRef} type="file" accept="application/pdf,.pdf,image/*" multiple hidden onChange={(e) => add(e.target.files)} />
           <button type="button" onClick={() => fileRef.current?.click()} disabled={!!busy}>{busy || 'Add paystub'}</button>
+          <button type="button" className="secondary" onClick={() => setByHand((v) => !v)} aria-expanded={byHand}>Enter by hand</button>
         </span>
       </div>
+      {byHand && <ManualStub owner={owner} onDone={(msg) => { setByHand(false); setNote(msg); load(); }} onCancel={() => setByHand(false)} />}
       {error && <p className="review-error" style={{ margin: '0 0 12px' }}>{error}</p>}
       {note && <p className="page-meta" style={{ margin: '0 0 12px', display: 'block' }}>{note}</p>}
 
