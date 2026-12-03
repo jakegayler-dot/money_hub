@@ -1,0 +1,24 @@
+// The trading journal for the hidden desk (lib/trading.js, Dec 3).
+//   GET  /api/trading/calendar?month=YYYY-MM   each day's realized, change in unrealized, and P&L
+//   GET  /api/trading/day/:date                one day: fills, trades opened and closed, the close, the judgement
+//   GET  /api/trading/journal?from&to          stats, what worked and what didn't, the trades, the judgements
+//   POST /api/trading/why       { fill_id | id, why, setup?, by }   Moretti or Claude: why a trade was taken
+//   POST /api/trading/judgement { date, judgement, grade?, by }     Moretti: the day judged
+// The Grok bot's fills and closes come in through /api/sentinel/actions/trading/* (its own key).
+import { Router } from 'express';
+import { ah } from '../lib/asyncHandler.js';
+import { calendar, dayView, journal, setWhy, setJudgement } from '../lib/trading.js';
+
+const router = Router();
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const fail = (res, e) => { if (!e.status) throw e; res.status(e.status).json({ error: e.message }); };
+
+router.get('/calendar', ah(async (req, res) => res.json(await calendar(req.query.month))));
+router.get('/day/:date', ah(async (req, res) => { try { res.json(await dayView(req.params.date)); } catch (e) { fail(res, e); } }));
+router.get('/journal', ah(async (req, res) => res.json(await journal({
+  from: ISO.test(String(req.query.from || '')) ? req.query.from : null, to: ISO.test(String(req.query.to || '')) ? req.query.to : null,
+}))));
+router.post('/why', ah(async (req, res) => { try { res.json(await setWhy(req.body || {})); } catch (e) { fail(res, e); } }));
+router.post('/judgement', ah(async (req, res) => { try { res.json(await setJudgement(req.body || {})); } catch (e) { fail(res, e); } }));
+
+export default router;

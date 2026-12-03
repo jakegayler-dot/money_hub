@@ -1925,3 +1925,44 @@ CREATE TABLE IF NOT EXISTS spending_insights (
   model       TEXT,
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- The trading journal (lib/trading.js, Dec 3), on the hidden desk. A Grok bot sends every fill and the positions at each close;
+-- Moretti or Claude writes why a trade was taken (on its opening fill) and judges each day. Round trips and P&L are worked out
+-- from these, never stored.
+CREATE TABLE IF NOT EXISTS trade_fills (
+  id          SERIAL PRIMARY KEY,
+  fill_id     TEXT NOT NULL UNIQUE,           -- the broker's execution id: a fill sent twice is kept once
+  filled_at   TIMESTAMPTZ NOT NULL,
+  trade_date  DATE NOT NULL,                  -- New York date
+  symbol      TEXT NOT NULL,                  -- the stock (an option's underlying)
+  kind        TEXT NOT NULL CHECK (kind IN ('stock', 'option')),
+  opt_type    TEXT CHECK (opt_type IN ('call', 'put')),
+  strike      NUMERIC(14,4),
+  expiry      DATE,
+  side        TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+  quantity    NUMERIC(14,4) NOT NULL CHECK (quantity > 0),
+  price       NUMERIC(14,4) NOT NULL,         -- a share
+  fees        NUMERIC(12,2) NOT NULL DEFAULT 0,
+  effect      TEXT CHECK (effect IN ('open', 'close')),
+  realized    NUMERIC(14,2),                  -- the broker's realized P&L on a closing fill, when sent
+  account     TEXT,
+  sent_by     TEXT,
+  why         TEXT,
+  setup       TEXT,
+  why_by      TEXT,
+  why_at      TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS trade_fills_date ON trade_fills (trade_date);
+CREATE TABLE IF NOT EXISTS trade_days (
+  day           DATE PRIMARY KEY,
+  unrealized    NUMERIC(14,2),                -- open P&L at the close
+  account_value NUMERIC(14,2),
+  positions     JSONB,
+  eod_at        TIMESTAMPTZ,
+  eod_by        TEXT,
+  judgement     TEXT,
+  grade         TEXT,
+  judged_by     TEXT,
+  judged_at     TIMESTAMPTZ
+);

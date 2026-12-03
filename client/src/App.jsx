@@ -20,8 +20,6 @@ import Review from './pages/Review.jsx';
 import Books from './pages/Books.jsx';
 import Tax from './pages/Tax.jsx';
 import GstReturn from './pages/GstReturn.jsx';
-import CoveredCalls from './pages/CoveredCalls.jsx';
-import TradingBook from './pages/TradingBook.jsx';
 import Receipts from './pages/Receipts.jsx';
 import Groceries from './pages/Groceries.jsx';
 import Paystubs from './pages/Paystubs.jsx';
@@ -30,6 +28,7 @@ import Calendar from './pages/Calendar.jsx';
 import Financials from './pages/Financials.jsx';
 import Quicken from './pages/Quicken.jsx';
 import Advisor from './pages/Advisor.jsx';
+import Desk from './desk/Desk.jsx';
 
 export default function App() {
   // The owner toggle and the three headline numbers live on the Dashboard
@@ -50,6 +49,8 @@ export default function App() {
 
   if (auth === 'checking') return null;
   if (auth === 'out') return <SignIn onSignedIn={() => setAuth('in')} />;
+  // The desk (Dec 3): all trading, in its own screens, off Money Hub's menu.
+  if (pathname === '/desk' || pathname.startsWith('/desk/')) return <Desk />;
   return (
     <div className="app-shell">
       <Sidebar canSignOut={required} />
@@ -81,8 +82,8 @@ export default function App() {
           <Route path="/books" element={<Books />} />
           <Route path="/tax" element={<Tax />} />
           <Route path="/gst" element={<GstReturn />} />
-          <Route path="/covered-calls" element={<CoveredCalls />} />
-          <Route path="/trading-book" element={<TradingBook />} />
+          <Route path="/covered-calls" element={<Navigate to="/desk/calls" replace />} />
+          <Route path="/trading-book" element={<Navigate to="/desk/book" replace />} />
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/groceries" element={<Groceries />} />
           <Route path="/paystubs" element={<Paystubs />} />

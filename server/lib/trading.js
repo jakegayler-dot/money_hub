@@ -1,0 +1,405 @@
+// The trading journal (Jake, Dec 3: "a calendar of P & L for that day (unrealized and realized), and a trading journal
+// showing exactly what worked and didnt. My grok bot will enter the trade information daily"). Kept apart from the rest of
+// Money Hub, on the hidden desk.
+//
+// What comes in:
+//   the Grok bot   every fill (readFills) and the account's positions at the close (readEod), daily
+//   Moretti/Claude why a trade was taken (setWhy, on its opening fill) and a judgement of each day (setJudgement)
+// What's worked out here, never stored: the round trips (a contract or stock from flat back to flat), what each made, each
+// day's realized P&L (on the day of the closing fill), the change in unrealized at each close, and the stats by setup,
+// structure, stock and holding time. Money in US$, as the account is.
+import { pool } from '../db.js';
+import { parseOcc } from './options/market.js';
+import { toISODate } from './dates.js';
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const r2 = (n) => Math.round(n * 100) / 100;
+const lower = (v) => String(v ?? '').trim().toLowerCase();
+const num = (v) => (v == null || v === '' ? null : Number(v));
+export const nyDate = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(d));
+const mult = (kind) => (kind === 'option' ? 100 : 1);
+
+/** One instrument line from the bot (a fill or a position), shaped: { symbol, kind, opt_type, strike, expiry } or { error }. Pure. */
+function instrument(r) {
+  const occ = parseOcc(String(r.occ || r.option_symbol || '').replace(/\s+/g, '')) || parseOcc(String(r.symbol || '').replace(/\s+/g, ''));
+  const t = lower(r.type || r.right);
+  const kind = lower(r.kind) === 'option' || occ || t.startsWith('c') || t.startsWith('p') ? 'option' : 'stock';
+  if (kind === 'stock') {
+    const symbol = String(r.symbol || '').trim().toUpperCase();
+    if (!/^[A-Z]{1,6}(\.[A-Z])?$/.test(symbol)) return { error: 'symbol, like NVDA' };
+    return { symbol, kind, opt_type: null, strike: null, expiry: null };
+  }
+  const symbol = String(r.underlying || occ?.root || r.symbol || '').trim().toUpperCase();
+  const opt_type = occ?.type || (t.startsWith('p') ? 'put' : t.startsWith('c') ? 'call' : null);
+  const strike = occ?.strike ?? Number(r.strike);
+  const expiry = occ?.expiry ?? String(r.expiry || '').slice(0, 10);
+  if (!/^[A-Z]{1,6}$/.test(symbol)) return { error: 'underlying, the stock the option is on' };
+  if (!opt_type) return { error: 'type, call or put' };
+  if (!(strike > 0)) return { error: 'strike' };
+  if (!ISO.test(expiry)) return { error: 'expiry, YYYY-MM-DD' };
+  return { symbol, kind, opt_type, strike, expiry };
+}
+export const keyOf = (f) => (f.kind === 'option' ? `${f.symbol} ${f.expiry} ${Number(f.strike)} ${f.opt_type}` : f.symbol);
+
+/** Check and shape a batch of fills (pure): { fills, errors }. Any error and nothing is saved. */
+export function readFills(body = {}) {
+  const rows = Array.isArray(body.fills) ? body.fills : null;
+  if (!rows) return { fills: [], errors: ['fills: a list of every fill'] };
+  const errors = [];
+  const fills = [];
+  const seen = new Set();
+  rows.forEach((r, i) => {
+    const at = `fills[${i}]`;
+    const ins = instrument(r);
+    if (ins.error) { errors.push(`${at}: ${ins.error}`); return; }
+    const id = String(r.id ?? r.fill_id ?? r.execution_id ?? '').trim();
+    if (!id) { errors.push(`${at}: id, the broker's execution id (so a fill sent twice is kept once)`); return; }
+    if (seen.has(id)) { errors.push(`${at}: id ${id} is in the list twice`); return; }
+    seen.add(id);
+    const time = Date.parse(r.time ?? r.filled_at ?? '');
+    if (!Number.isFinite(time)) { errors.push(`${at}: time, when it filled (ISO, e.g. 2026-12-03T14:31:07-05:00)`); return; }
+    let qty = Number(r.quantity);
+    let side = lower(r.side);
+    if (side.startsWith('b')) side = 'buy'; else if (side.startsWith('s')) side = 'sell';
+    else if (Number.isFinite(qty) && qty !== 0) side = qty > 0 ? 'buy' : 'sell';
+    else side = null;
+    qty = Math.abs(qty);
+    if (!side) { errors.push(`${at}: side, buy or sell`); return; }
+    if (!(qty > 0)) { errors.push(`${at}: quantity (shares, or contracts)`); return; }
+    const price = Number(r.price);
+    if (!(price >= 0)) { errors.push(`${at}: price, a share (an option's premium a share, e.g. 1.82)`); return; }
+    const fees = num(r.fees ?? r.commission) ?? 0;
+    if (!Number.isFinite(fees) || fees < 0) { errors.push(`${at}: fees, in dollars`); return; }
+    const effect = lower(r.effect || r.open_close);
+    const realized = num(r.realized_pnl ?? r.realized);
+    if (realized != null && !Number.isFinite(realized)) { errors.push(`${at}: realized_pnl, a number`); return; }
+    fills.push({
+      fill_id: id.slice(0, 120), filled_at: new Date(time).toISOString(), trade_date: nyDate(time), ...ins, side, quantity: qty, price, fees: r2(fees),
+      effect: effect.startsWith('o') ? 'open' : effect.startsWith('c') ? 'close' : null, realized: realized == null ? null : r2(realized),
+      account: r.account ? String(r.account).slice(0, 80) : (body.account ? String(body.account).slice(0, 80) : null),
+    });
+  });
+  return { fills, errors };
+}
+
+/** Check and shape the positions at a close (pure): { day, unrealized, account_value, positions, errors }. */
+export function readEod(body = {}, now = new Date()) {
+  const errors = [];
+  const rows = Array.isArray(body.positions) ? body.positions : null;
+  if (!rows) return { errors: ['positions: every stock and option line held at the close ([] when nothing)'] };
+  const day = body.date ?? body.as_of;
+  if (day != null && !ISO.test(String(day))) errors.push('date: YYYY-MM-DD, the trading day these are the close of');
+  const positions = [];
+  let sum = 0;
+  let known = true;
+  rows.forEach((r, i) => {
+    const at = `positions[${i}]`;
+    const ins = instrument(r);
+    if (ins.error) { errors.push(`${at}: ${ins.error}`); return; }
+    const qty = Number(r.quantity);
+    if (!Number.isFinite(qty) || qty === 0) { errors.push(`${at}: quantity (negative = sold/short)`); return; }
+    const cost = num(r.avg_cost ?? r.avg_price);
+    const mark = num(r.mark ?? r.last ?? r.price);
+    let u = num(r.unrealized_pnl ?? r.unrealized);
+    if (u == null && Number.isFinite(cost) && Number.isFinite(mark)) u = (mark - cost) * qty * mult(ins.kind);
+    if (u != null && !Number.isFinite(u)) { errors.push(`${at}: unrealized_pnl, a number`); return; }
+    if (u == null) known = false; else sum += u;
+    positions.push({ ...ins, quantity: qty, avg_cost: cost, mark, market_value: num(r.market_value), unrealized: u == null ? null : r2(u) });
+  });
+  const total = num(body.unrealized_pnl ?? body.unrealized);
+  if (total != null && !Number.isFinite(total)) errors.push('unrealized_pnl: the account\'s open P&L, a number');
+  if (total == null && !known) errors.push('each position needs unrealized_pnl, or avg_cost and mark; or send the total as unrealized_pnl');
+  const av = num(body.account_value);
+  if (av != null && !Number.isFinite(av)) errors.push('account_value: a number');
+  return { day: day ? String(day) : nyDate(now), unrealized: total != null ? r2(total) : r2(sum), account_value: av, positions, errors };
+}
+
+/**
+ * The round trips from the fills (pure). Each contract or stock is followed from flat to flat, lots matched first in first out;
+ * a fill marked effect "close" with nothing open (its opening fill came before the journal) is a trade of its own, with the
+ * broker's realized P&L. An option still open after its expiry closed worthless that day. Returns { trades, realizedByDay }:
+ * each trade { key, symbol, kind, opt_type, strike, expiry, direction long|short, opened_at, open_date, closed_at, close_date,
+ * status open|closed, expired, quantity, entry, exit, pnl, fees, fills: [ids], why, setup, why_by, hold_days }.
+ */
+export function roundTrips(fills, asOf = nyDate(new Date())) {
+  const sorted = [...fills].sort((a, b) => String(a.filled_at).localeCompare(String(b.filled_at)) || (a.id || 0) - (b.id || 0));
+  const books = new Map(); // key → { pos (signed), lots: [{ qty, price, fee }], trade }
+  const trades = [];
+  const realizedByDay = {};
+  const addDay = (d, v) => { realizedByDay[d] = r2((realizedByDay[d] || 0) + v); };
+  const start = (f, dir) => {
+    const t = { key: keyOf(f), symbol: f.symbol, kind: f.kind, opt_type: f.opt_type, strike: f.strike == null ? null : Number(f.strike), expiry: f.expiry,
+      direction: dir > 0 ? 'long' : 'short', opened_at: f.filled_at, open_date: f.trade_date, closed_at: null, close_date: null, status: 'open', expired: false,
+      quantity: 0, inQty: 0, inAmt: 0, outQty: 0, outAmt: 0, pnl: 0, fees: 0, fills: [], why: null, setup: null, why_by: null, why_fill: f.id ?? null, why_fill_id: f.fill_id };
+    trades.push(t);
+    return t;
+  };
+  const note = (t, f) => { if (!t.why && f.why) { t.why = f.why; t.setup = f.setup || null; t.why_by = f.why_by || null; t.why_fill = f.id ?? null; t.why_fill_id = f.fill_id; } };
+  const finish = (t, at, date) => { t.status = 'closed'; t.closed_at = at; t.close_date = date; };
+
+  for (const f of sorted) {
+    const key = keyOf(f);
+    const m = mult(f.kind);
+    const q = f.side === 'buy' ? Number(f.quantity) : -Number(f.quantity);
+    const price = Number(f.price);
+    const fee = Number(f.fees) || 0;
+    let b = books.get(key);
+    if (!b) { b = { pos: 0, lots: [], trade: null }; books.set(key, b); }
+
+    // Closing a position that opened before the journal began: the broker's figure is all there is.
+    if (b.pos === 0 && f.effect === 'close') {
+      const t = start(f, -Math.sign(q));
+      t.fills.push(f.fill_id); t.fees = fee; t.quantity = Math.abs(q); t.outQty = Math.abs(q); t.outAmt = price * Math.abs(q);
+      t.pnl = f.realized != null ? Number(f.realized) : null; t.unmatched = true;
+      finish(t, f.filled_at, f.trade_date);
+      if (t.pnl != null) addDay(f.trade_date, t.pnl);
+      continue;
+    }
+
+    let left = q;
+    let feeLeft = fee;
+    let realized = 0;
+    let closedQty = 0;
+    if (b.pos !== 0 && Math.sign(left) !== Math.sign(b.pos)) {
+      const t = b.trade;
+      const dir = Math.sign(b.pos);
+      t.fills.push(f.fill_id);
+      while (left !== 0 && b.lots.length) {
+        const lot = b.lots[0];
+        const take = Math.min(Math.abs(left), lot.qty);
+        const lotFee = lot.fee * (take / lot.qty);
+        realized += (price - lot.price) * take * m * dir - lotFee;
+        lot.fee -= lotFee; lot.qty -= take;
+        if (lot.qty <= 1e-9) b.lots.shift();
+        left += dir * take; // toward zero
+        closedQty += take;
+        b.pos -= dir * take;
+      }
+      const closeFee = fee * (closedQty / Math.abs(q));
+      feeLeft = fee - closeFee;
+      realized -= closeFee;
+      t.outQty += closedQty; t.outAmt += price * closedQty; t.fees += closeFee;
+      // The broker's own figure for a closing fill wins when it sends one (whole fill closing, no flip).
+      const r = f.realized != null && left === 0 ? Number(f.realized) : realized;
+      t.pnl += r;
+      addDay(f.trade_date, r);
+      if (Math.abs(b.pos) < 1e-9) { b.pos = 0; b.lots = []; finish(t, f.filled_at, f.trade_date); b.trade = null; }
+    }
+    if (left !== 0) { // opening, adding, or the far side of a flip
+      if (!b.trade) b.trade = start(f, Math.sign(left));
+      const t = b.trade;
+      if (t.fills.at(-1) !== f.fill_id) t.fills.push(f.fill_id);
+      b.lots.push({ qty: Math.abs(left), price, fee: feeLeft });
+      b.pos += left;
+      t.inQty += Math.abs(left); t.inAmt += price * Math.abs(left); t.fees += feeLeft;
+      t.quantity = Math.max(t.quantity, Math.abs(b.pos));
+      note(t, f);
+    }
+  }
+  // Options left open past their expiry: expired worthless at that day's close.
+  for (const [, b] of books) {
+    const t = b.trade;
+    if (!t || t.kind !== 'option' || !(t.expiry < asOf) || !b.pos) continue;
+    const dir = Math.sign(b.pos);
+    let r = 0;
+    for (const lot of b.lots) r += (0 - lot.price) * lot.qty * 100 * dir - lot.fee;
+    t.outQty += Math.abs(b.pos); t.pnl += r; t.expired = true;
+    addDay(t.expiry, r);
+    finish(t, `${t.expiry}T21:00:00.000Z`, t.expiry);
+  }
+  for (const t of trades) {
+    t.entry = t.inQty ? t.inAmt / t.inQty : null;
+    t.exit = t.outQty ? t.outAmt / t.outQty : (t.expired ? 0 : null);
+    if (t.expired && t.outAmt === 0) t.exit = 0;
+    t.pnl = t.pnl == null ? null : r2(t.pnl);
+    t.fees = r2(t.fees);
+    t.hold_days = t.close_date ? Math.round((Date.parse(t.close_date) - Date.parse(t.open_date)) / 864e5) : null;
+    t.structure = structureOf(t);
+    for (const k of ['inQty', 'inAmt', 'outQty', 'outAmt']) delete t[k];
+  }
+  return { trades, realizedByDay };
+}
+
+export const structureOf = (t) => (t.kind === 'stock' ? (t.direction === 'long' ? 'Stock' : 'Short stock')
+  : `${t.direction === 'long' ? 'Long' : 'Short'} ${t.opt_type}`);
+const holdBucket = (d) => (d == null ? null : d === 0 ? 'Same day' : d <= 7 ? '1–7 days' : d <= 30 ? '8–30 days' : 'Over 30 days');
+
+/** Win rate, average win and loss, profit factor, expectancy (pure). */
+export function stats(trades) {
+  const done = trades.filter((t) => t.status === 'closed' && t.pnl != null);
+  const wins = done.filter((t) => t.pnl > 0);
+  const losses = done.filter((t) => t.pnl < 0);
+  const sum = (a) => a.reduce((s, t) => s + t.pnl, 0);
+  const won = sum(wins); const lost = -sum(losses);
+  const holds = done.map((t) => t.hold_days).filter((d) => d != null);
+  return {
+    trades: done.length, net: r2(won - lost), wins: wins.length, losses: losses.length,
+    win_rate: done.length ? wins.length / done.length : null,
+    avg_win: wins.length ? r2(won / wins.length) : null, avg_loss: losses.length ? r2(-lost / losses.length) : null,
+    profit_factor: lost > 0 ? Math.round((won / lost) * 100) / 100 : null,
+    expectancy: done.length ? r2((won - lost) / done.length) : null,
+    best: done.length ? done.reduce((a, t) => (t.pnl > a.pnl ? t : a)) : null,
+    worst: done.length ? done.reduce((a, t) => (t.pnl < a.pnl ? t : a)) : null,
+    avg_hold: holds.length ? Math.round((holds.reduce((a, d) => a + d, 0) / holds.length) * 10) / 10 : null,
+  };
+}
+
+/** Closed trades grouped by a label, each group's stats, best net first (pure). */
+export function groupStats(trades, labelOf) {
+  const g = new Map();
+  for (const t of trades) {
+    if (t.status !== 'closed' || t.pnl == null) continue;
+    const k = labelOf(t);
+    if (!k) continue;
+    if (!g.has(k)) g.set(k, []);
+    g.get(k).push(t);
+  }
+  return [...g].map(([label, ts]) => { const s = stats(ts); return { label, trades: s.trades, net: s.net, win_rate: s.win_rate, expectancy: s.expectancy }; })
+    .sort((a, b) => b.net - a.net);
+}
+
+/** Each day's P&L (pure): realized, the change in unrealized since the close before, and the two together. */
+export function dailyPnl(realizedByDay, closes) {
+  const ds = [...closes].sort((a, b) => a.day.localeCompare(b.day));
+  const days = new Set([...Object.keys(realizedByDay), ...ds.map((c) => c.day)]);
+  const out = {};
+  for (const d of [...days].sort()) {
+    const close = ds.find((c) => c.day === d) || null;
+    const before = [...ds].reverse().find((c) => c.day < d && c.unrealized != null) || null;
+    const realized = realizedByDay[d] || 0;
+    const u = close?.unrealized ?? null;
+    const change = u != null && before ? r2(u - before.unrealized) : null;
+    out[d] = { date: d, realized: r2(realized), unrealized: u, unrealized_change: change, pnl: r2(realized + (change || 0)), account_value: close?.account_value ?? null };
+  }
+  return out;
+}
+
+// ---------- the database ----------
+const FILL_COLS = 'id, fill_id, filled_at, trade_date, symbol, kind, opt_type, strike, expiry, side, quantity, price, fees, effect, realized, account, why, setup, why_by, why_at';
+const shapeFill = (r) => ({ ...r, filled_at: new Date(r.filled_at).toISOString(), trade_date: toISODate(r.trade_date), expiry: r.expiry ? toISODate(r.expiry) : null,
+  strike: r.strike == null ? null : Number(r.strike), quantity: Number(r.quantity), price: Number(r.price), fees: Number(r.fees), realized: r.realized == null ? null : Number(r.realized) });
+const shapeDay = (r) => ({ day: toISODate(r.day), unrealized: r.unrealized == null ? null : Number(r.unrealized), account_value: r.account_value == null ? null : Number(r.account_value),
+  positions: r.positions, eod_at: r.eod_at, judgement: r.judgement, grade: r.grade, judged_by: r.judged_by, judged_at: r.judged_at });
+const bad = (msg) => Object.assign(new Error(msg), { status: 422 });
+
+export async function saveFills(body, { by = null } = {}) {
+  const { fills, errors } = readFills(body);
+  if (errors.length) throw bad(`Nothing saved. Fix these and send the fills again: ${errors.join('; ')}`);
+  let added = 0; let updated = 0;
+  for (const f of fills) {
+    const { rows: [r] } = await pool.query(
+      `INSERT INTO trade_fills (fill_id, filled_at, trade_date, symbol, kind, opt_type, strike, expiry, side, quantity, price, fees, effect, realized, account, sent_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+       ON CONFLICT (fill_id) DO UPDATE SET filled_at = EXCLUDED.filled_at, trade_date = EXCLUDED.trade_date, symbol = EXCLUDED.symbol, kind = EXCLUDED.kind,
+         opt_type = EXCLUDED.opt_type, strike = EXCLUDED.strike, expiry = EXCLUDED.expiry, side = EXCLUDED.side, quantity = EXCLUDED.quantity, price = EXCLUDED.price,
+         fees = EXCLUDED.fees, effect = EXCLUDED.effect, realized = EXCLUDED.realized, account = EXCLUDED.account, sent_by = EXCLUDED.sent_by
+       RETURNING (xmax = 0) AS inserted`,
+      [f.fill_id, f.filled_at, f.trade_date, f.symbol, f.kind, f.opt_type, f.strike, f.expiry, f.side, f.quantity, f.price, f.fees, f.effect, f.realized, f.account, by]);
+    if (r.inserted) added += 1; else updated += 1;
+  }
+  return { added, updated, days: [...new Set(fills.map((f) => f.trade_date))].sort() };
+}
+
+export async function saveEod(body, { by = null, now = new Date() } = {}) {
+  const e = readEod(body, now);
+  if (e.errors.length) throw bad(`Nothing saved. Fix these and send the close again: ${e.errors.join('; ')}`);
+  await pool.query(
+    `INSERT INTO trade_days (day, unrealized, account_value, positions, eod_at, eod_by) VALUES ($1, $2, $3, $4, now(), $5)
+     ON CONFLICT (day) DO UPDATE SET unrealized = EXCLUDED.unrealized, account_value = EXCLUDED.account_value, positions = EXCLUDED.positions, eod_at = now(), eod_by = EXCLUDED.eod_by`,
+    [e.day, e.unrealized, e.account_value, JSON.stringify(e.positions), by]);
+  return { day: e.day, unrealized: e.unrealized, positions: e.positions.length };
+}
+
+/** Why a trade was taken (Moretti or Claude), on its opening fill: { fill_id or id, why, setup?, by }. */
+export async function setWhy(body = {}) {
+  const why = String(body.why || '').trim();
+  if (!why) throw bad('why: the reason the trade was taken, in words');
+  const setup = body.setup ? String(body.setup).trim().slice(0, 60) : null;
+  const by = String(body.by || '').trim().slice(0, 60) || null;
+  const { rows: [r] } = await pool.query(
+    `UPDATE trade_fills SET why = $3, setup = $4, why_by = $5, why_at = now() WHERE ($1::text IS NOT NULL AND fill_id = $1) OR ($2::int IS NOT NULL AND id = $2) RETURNING ${FILL_COLS}`,
+    [body.fill_id != null ? String(body.fill_id) : null, Number.isInteger(Number(body.id)) && body.id != null ? Number(body.id) : null, why.slice(0, 4000), setup, by]);
+  if (!r) throw Object.assign(new Error('No such fill: give the fill_id the bot sent (or the journal\'s id)'), { status: 404 });
+  return shapeFill(r);
+}
+
+/** A day judged (Moretti): { date, judgement, grade?, by }. */
+export async function setJudgement(body = {}) {
+  const day = String(body.date || '');
+  if (!ISO.test(day)) throw bad('date: YYYY-MM-DD, the trading day judged');
+  const text = String(body.judgement || '').trim();
+  if (!text) throw bad('judgement: what went right and wrong that day, in words');
+  const grade = body.grade ? String(body.grade).trim().toUpperCase().slice(0, 3) : null;
+  if (grade && !/^[A-F][+-]?$/.test(grade)) throw bad('grade: A to F (A+, B-, …), or leave it out');
+  const by = String(body.by || '').trim().slice(0, 60) || null;
+  await pool.query(
+    `INSERT INTO trade_days (day, judgement, grade, judged_by, judged_at) VALUES ($1, $2, $3, $4, now())
+     ON CONFLICT (day) DO UPDATE SET judgement = EXCLUDED.judgement, grade = EXCLUDED.grade, judged_by = EXCLUDED.judged_by, judged_at = now()`,
+    [day, text.slice(0, 8000), grade, by]);
+  return { date: day, grade, by };
+}
+
+async function load() {
+  const [{ rows: f }, { rows: d }] = await Promise.all([
+    pool.query(`SELECT ${FILL_COLS} FROM trade_fills ORDER BY filled_at, id`),
+    pool.query('SELECT * FROM trade_days ORDER BY day'),
+  ]);
+  const fills = f.map(shapeFill);
+  const days = d.map(shapeDay);
+  const { trades, realizedByDay } = roundTrips(fills);
+  return { fills, days, trades, daily: dailyPnl(realizedByDay, days) };
+}
+
+/** A month of days for the calendar: { month, days: [...], totals }. */
+export async function calendar(month) {
+  const m = /^\d{4}-\d{2}$/.test(String(month || '')) ? month : nyDate(new Date()).slice(0, 7);
+  const { fills, days, daily } = await load();
+  const out = Object.values(daily).filter((x) => x.date.startsWith(m)).map((x) => {
+    const d = days.find((y) => y.day === x.date);
+    return { ...x, fills: fills.filter((f) => f.trade_date === x.date).length, grade: d?.grade || null, judged: !!d?.judgement };
+  });
+  for (const d of days) if (d.day.startsWith(m) && d.judgement && !out.some((x) => x.date === d.day)) out.push({ date: d.day, realized: 0, unrealized: null, unrealized_change: null, pnl: 0, fills: 0, grade: d.grade, judged: true });
+  out.sort((a, b) => a.date.localeCompare(b.date));
+  const all = Object.keys(daily).sort();
+  return {
+    month: m, days: out,
+    totals: { realized: r2(out.reduce((a, x) => a + x.realized, 0)), pnl: r2(out.reduce((a, x) => a + x.pnl, 0)), green: out.filter((x) => x.pnl > 0).length, red: out.filter((x) => x.pnl < 0).length },
+    first: all[0]?.slice(0, 7) || null, last: all.at(-1)?.slice(0, 7) || null,
+  };
+}
+
+/** One day: its P&L, fills, the trades opened and closed, the close, and the judgement. */
+export async function dayView(date) {
+  if (!ISO.test(String(date || ''))) throw bad('date: YYYY-MM-DD');
+  const { fills, days, trades, daily } = await load();
+  const d = days.find((x) => x.day === date);
+  return {
+    date, ...(daily[date] || { realized: 0, unrealized: null, unrealized_change: null, pnl: 0 }),
+    fills: fills.filter((f) => f.trade_date === date),
+    closed: trades.filter((t) => t.close_date === date),
+    opened: trades.filter((t) => t.open_date === date && t.close_date !== date),
+    positions: d?.positions || [],
+    judgement: d?.judgement ? { text: d.judgement, grade: d.grade, by: d.judged_by, at: d.judged_at } : null,
+  };
+}
+
+/** The journal: the stats, what worked and what didn't by setup, structure, stock and holding time, the trades, the judgements. */
+export async function journal({ from = null, to = null } = {}) {
+  from = ISO.test(String(from || '')) ? from : null;
+  to = ISO.test(String(to || '')) ? to : null;
+  const { trades, days } = await load();
+  const inRange = (t) => (t.status !== 'closed' || ((!from || t.close_date >= from) && (!to || t.close_date <= to)));
+  const ts = trades.filter(inRange);
+  const closed = ts.filter((t) => t.status === 'closed').sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));
+  return {
+    from, to, stats: stats(ts),
+    by_setup: groupStats(ts, (t) => t.setup || (t.why ? 'No setup named' : 'No note yet')),
+    by_structure: groupStats(ts, (t) => t.structure),
+    by_symbol: groupStats(ts, (t) => t.symbol),
+    by_hold: groupStats(ts, (t) => holdBucket(t.hold_days)),
+    closed, open: ts.filter((t) => t.status === 'open'),
+    unexplained: trades.filter((t) => !t.why && !t.unmatched).map((t) => ({ key: t.key, open_date: t.open_date, fill_id: t.why_fill_id })),
+    judgements: days.filter((d) => d.judgement && (!from || d.day >= from) && (!to || d.day <= to)).reverse()
+      .map((d) => ({ date: d.day, text: d.judgement, grade: d.grade, by: d.judged_by })),
+  };
+}

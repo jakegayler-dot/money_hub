@@ -1,0 +1,143 @@
+/* The desk (desk/*.jsx; Dec 3). Its own room: graphite instead of Money Hub's navy, a condensed face for its headings, steel
+   blue for what's picked; green and red only ever mean money made or lost. Money Hub's tokens are re-set here so the book and
+   the covered-call pages sit on the same surface. */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap');
+
+.desk {
+  --bg: #0f1113; --panel: #16191c; --panel-raised: #1b1f23; --panel-hover: #20252a; --panel-alt: rgba(255, 255, 255, 0.02);
+  --border: rgba(214, 220, 228, 0.08); --border-strong: rgba(214, 220, 228, 0.15);
+  --text: #e9e7e2; --text-muted: #a3a19a; --text-faint: #6d6c67;
+  --dk-pick: #8fb3c9; --dk-up: #3fbf86; --dk-dn: #e35b55;
+  --dk-cond: 'IBM Plex Sans Condensed', var(--font-ui);
+  min-height: 100vh; background: var(--bg); color: var(--text);
+}
+.desk .up { color: var(--dk-up); }
+.desk .dn { color: var(--dk-dn); }
+.dk-num, .dk-mono { font-family: var(--font-mono); font-feature-settings: 'tnum'; }
+.dk-faint { color: var(--text-faint); }
+.dk-quiet { color: var(--text-muted); font-size: 13.5px; }
+.dk-err { color: var(--dk-dn); }
+
+.dk-top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 28px; padding: 0 28px; height: 54px;
+  background: var(--bg); border-bottom: 1px solid var(--border); }
+.dk-mark { font-family: var(--dk-cond); font-weight: 600; font-size: 19px; letter-spacing: 0.01em; }
+.dk-tabs { display: flex; gap: 4px; height: 100%; overflow-x: auto; }
+.dk-tab { display: flex; align-items: center; padding: 0 12px; color: var(--text-muted); text-decoration: none; font-family: var(--dk-cond);
+  font-size: 15px; border-bottom: 2px solid transparent; white-space: nowrap; }
+.dk-tab:hover { color: var(--text); }
+.dk-tab.on { color: var(--text); border-bottom-color: var(--dk-pick); }
+.dk-tab:focus-visible, .desk button:focus-visible, .dk-exit:focus-visible { outline: 2px solid var(--dk-pick); outline-offset: 2px; }
+.dk-exit { margin-left: auto; color: var(--text-faint); text-decoration: none; font-size: 13px; white-space: nowrap; }
+.dk-exit:hover { color: var(--text-muted); }
+.dk-main { padding: 24px 28px 64px; max-width: 1240px; margin: 0 auto; }
+
+.dk-page { display: grid; gap: 16px; }
+.dk-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.dk-h1 { font-family: var(--dk-cond); font-weight: 500; font-size: 30px; margin: 0; letter-spacing: -0.01em; }
+.dk-h2 { font-family: var(--dk-cond); font-weight: 500; font-size: 20px; margin: 0; }
+.dk-h3 { font-family: var(--dk-cond); font-weight: 500; font-size: 16px; margin: 0 0 8px; color: var(--text-muted); }
+.dk-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.dk-panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+
+.dk-monthnav { display: flex; align-items: center; gap: 10px; }
+.desk .dk-arrow { all: unset; cursor: pointer; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; border: 1px solid var(--border-strong);
+  color: var(--text-muted); font-size: 18px; }
+.desk .dk-arrow:hover:not(:disabled) { color: var(--text); background: var(--panel-raised); }
+.desk .dk-arrow:disabled { opacity: 0.3; cursor: default; }
+.dk-sum { display: flex; gap: 28px; margin: 0; flex-wrap: wrap; }
+.dk-sum dt { font-size: 12px; color: var(--text-faint); }
+.dk-sum dd { margin: 2px 0 0; font-size: 20px; }
+
+/* The calendar: five trading days and the week's total. */
+.dk-cal { display: grid; gap: 6px; }
+.dk-cal-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(70px, 0.6fr); gap: 6px; }
+.dk-cal-dow > div { font-size: 12px; color: var(--text-faint); padding: 0 4px; }
+.desk .dk-cell { all: unset; box-sizing: border-box; min-height: 96px; padding: 8px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 4px; cursor: pointer; min-width: 0; }
+.desk .dk-cell.up { background: rgba(63, 191, 134, calc(var(--a) * 0.55)); }
+.desk .dk-cell.dn { background: rgba(227, 91, 85, calc(var(--a) * 0.55)); }
+.desk .dk-cell:hover:not(:disabled) { border-color: var(--border-strong); }
+.desk .dk-cell.sel { border-color: var(--dk-pick); box-shadow: inset 0 0 0 1px var(--dk-pick); }
+.desk .dk-cell.today .dk-cell-d { color: var(--dk-pick); }
+.desk .dk-cell.future { opacity: 0.35; cursor: default; }
+.desk .dk-cell-off { background: transparent; border-color: transparent; cursor: default; }
+.dk-cell-top { display: flex; justify-content: space-between; align-items: center; }
+.dk-cell-d { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); }
+.dk-grade { font-family: var(--dk-cond); font-size: 12px; font-weight: 600; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--text); }
+.desk .dk-cell-pnl { font-family: var(--font-mono); font-size: 17px; font-weight: 500; color: var(--text); }
+.desk .dk-cell.up .dk-cell-pnl, .desk .dk-cell.dn .dk-cell-pnl { color: var(--text); }
+.dk-cell-parts { display: grid; gap: 1px; font-size: 11px; color: var(--text-muted); }
+.dk-cell-parts b { font-family: var(--font-mono); font-weight: 400; color: var(--text); }
+.desk .dk-cell.up .dk-cell-parts b, .desk .dk-cell.dn .dk-cell-parts b { color: var(--text); }
+.desk .dk-week { cursor: default; background: transparent; border-style: dashed; justify-content: center; align-items: flex-end; font-family: var(--font-mono); font-size: 14px; color: var(--text-muted); }
+.desk .dk-week.up { background: transparent; color: var(--dk-up); }
+.desk .dk-week.dn { background: transparent; color: var(--dk-dn); }
+
+/* The day. */
+.dk-day { display: grid; gap: 12px; padding-top: 6px; }
+.dk-day-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.dk-judge { display: flex; gap: 14px; align-items: flex-start; padding: 14px 16px; border-left: 2px solid var(--dk-pick); background: var(--panel); border-radius: 0 8px 8px 0; }
+.dk-judge p { margin: 0 0 4px; line-height: 1.55; max-width: 75ch; }
+.dk-judge .dk-faint { font-size: 12.5px; }
+.dk-judge-grade { flex: none; min-width: 34px; height: 34px; display: grid; place-items: center; border-radius: 6px; background: var(--panel-raised); border: 1px solid var(--border-strong);
+  font-family: var(--dk-cond); font-weight: 600; font-size: 16px; }
+
+.dk-scroll { overflow-x: auto; }
+.desk .dk-table { width: 100%; border-collapse: collapse; font-family: var(--font-ui); font-size: 13px; }
+.desk .dk-table th { text-align: left; font-family: var(--font-ui); font-weight: 500; text-transform: none; letter-spacing: normal; color: var(--text-faint); font-size: 12px;
+  padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; background: none; }
+@media (min-width: 761px) {
+  .desk .dk-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .desk .dk-table th:first-child, .desk .dk-table td:first-child { padding-left: 0; }
+  .desk .dk-table th:last-child, .desk .dk-table td:last-child { padding-right: 0; }
+}
+.desk .dk-table tr:last-child td { border-bottom: none; }
+.desk .dk-table .r { text-align: right; }
+.dk-nowrap { white-space: nowrap; }
+.dk-sell { color: var(--text); }
+.dk-buy { color: var(--text-muted); }
+.dk-why { min-width: 220px; line-height: 1.45; color: var(--text-muted); }
+.dk-setup { display: inline-block; margin-right: 8px; padding: 0 7px; border-radius: 4px; font-size: 11.5px; color: var(--dk-pick); border: 1px solid rgba(143, 179, 201, 0.35); }
+
+/* The journal. */
+.dk-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 7px; overflow: hidden; }
+.desk .dk-seg button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 13px; color: var(--text-muted); }
+.desk .dk-seg button + button { border-left: 1px solid var(--border-strong); }
+.desk .dk-seg button:hover { color: var(--text); }
+.desk .dk-seg button.on { background: var(--panel-raised); color: var(--text); box-shadow: inset 0 -2px 0 var(--dk-pick); }
+.dk-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.dk-tile { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+.dk-tile-k { font-size: 12px; color: var(--text-faint); }
+.dk-tile-v { font-size: 22px; margin-top: 4px; }
+.dk-tile-v.dk-small { font-size: 17px; white-space: nowrap; }
+.dk-tile-s { font-size: 12px; color: var(--text-faint); margin-top: 2px; }
+.dk-bars { display: grid; gap: 8px; }
+.dk-bar-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 90px 110px; gap: 12px; align-items: center; }
+.dk-bar-label { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-bar-track { position: relative; height: 14px; }
+.dk-bar-mid { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--border-strong); }
+.dk-bar { position: absolute; top: 0; bottom: 0; min-width: 2px; }
+.dk-bar.up { background: var(--dk-up); border-radius: 0 4px 4px 0; }
+.dk-bar.dn { background: var(--dk-dn); border-radius: 4px 0 0 4px; }
+.dk-bar-v { text-align: right; font-size: 13.5px; }
+.dk-bar-meta { font-size: 12px; color: var(--text-faint); white-space: nowrap; }
+.dk-judgements { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 14px; }
+.dk-judgements li { display: flex; gap: 14px; align-items: flex-start; }
+.dk-judgements p { margin: 2px 0 0; line-height: 1.55; max-width: 75ch; color: var(--text); }
+.dk-judge-date { font-size: 12.5px; color: var(--text-faint); }
+
+@media (max-width: 760px) {
+  .dk-top { gap: 14px; padding: 0 16px; }
+  .dk-main { padding: 18px 16px 48px; }
+  .dk-cal-row { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .desk .dk-week, .dk-cal-dow > div:last-child { display: none; }
+  .desk .dk-cell { min-height: 58px; padding: 6px; }
+  .dk-cell-parts { display: none; }
+  .desk .dk-cell-pnl { font-size: 12px; }
+  .dk-bar-row { grid-template-columns: 1fr 90px; }
+  .dk-bar-track { grid-column: 1 / -1; grid-row: 2; }
+  .dk-bar-meta { display: none; }
+  .dk-why { min-width: 0; }
+  .dk-sum { gap: 18px; }
+}
+@media (max-width: 760px) { .desk .dk-table td.r { text-align: left; } }

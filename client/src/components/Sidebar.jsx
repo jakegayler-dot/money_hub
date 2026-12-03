@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, Link, useLocation } from 'react-router-dom';
+import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
 
 // The menu, laid out like a personal finance app (Jake, 2026-10-24: "like
 // Quicken … split by accounting tools and money management tools"):
@@ -25,8 +25,6 @@ export const GROUPS = [
     { to: '/personal', label: 'Spending & budget' },
     { to: '/cash-flow', label: 'Cash flow' },
     { to: '/goals', label: 'Goals' },
-    { to: '/trading-book', label: 'Trading book' },
-    { to: '/covered-calls', label: 'Covered calls' },
     { to: '/bills', label: 'Bills' },
     { to: '/land-rent', label: 'Land rent' },
     { to: '/invoices', label: 'Invoices & receipts' },
@@ -107,6 +105,7 @@ export default function Sidebar({ canSignOut = false }) {
   const [accts, setAccts] = useState(null);
   const [folded, setFolded] = useState(() => { try { return new Set(JSON.parse(localStorage.getItem('moneyhub.navFolded')) || []); } catch { return new Set(); } });
   const location = useLocation();
+  const go = useNavigate();
   const narrow = useNarrow();
   const current = groupOf(location.pathname);
   const [open, setOpen] = useState(null); // narrow screens: the drop-down showing
@@ -166,7 +165,8 @@ export default function Sidebar({ canSignOut = false }) {
   return (
     <aside className="sidebar">
       <div className="brand">
-        <div className="brand-mark">Money Hub</div>
+        {/* The desk's door: the square before the name (Dec 3: trading kept apart, behind "a button not easily visible"). */}
+        <div className="brand-mark"><button type="button" className="brand-door" aria-label="Desk" tabIndex={-1} onClick={() => go('/desk')} />Money Hub</div>
         <div className="brand-sub">Capital allocation system</div>
       </div>
       <nav ref={navRef} aria-label="Pages">

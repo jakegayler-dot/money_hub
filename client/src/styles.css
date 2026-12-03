@@ -79,7 +79,9 @@ body {
   letter-spacing: 0.22em;
   text-transform: uppercase;
   color: var(--gold);
+  position: relative;
 }
+.brand-door { all: unset; position: absolute; left: -4px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); cursor: default; }
 .brand-mark::before {
   content: '';
   display: inline-block;

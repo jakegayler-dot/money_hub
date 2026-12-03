@@ -16,6 +16,11 @@
 //                                         (lib/goalStudy.js); not saved
 //   POST /api/sentinel/actions/positions  his brokerage account as it stands, from a Grok bot through Andrew
 //                                         (submit_positions): the covered-call desk's positions (lib/options/desk.js)
+//   POST /api/sentinel/actions/trading/fills  every fill, from the Grok bot (lib/trading.js, the hidden desk's journal)
+//   POST /api/sentinel/actions/trading/eod    the positions at a close, from the Grok bot
+//   POST /api/sentinel/actions/trading/why    why a trade was taken (Moretti or Claude)
+//   POST /api/sentinel/actions/trading/judgement  a trading day judged (Moretti)
+//   GET  /api/sentinel/actions/trading/day?date=  one day, to judge it; GET …/trading/journal the stats
 import { Router } from 'express';
 import { pool } from '../db.js';
 import { ah } from '../lib/asyncHandler.js';
@@ -77,6 +82,29 @@ router.get('/', (req, res) => res.json({
     description: `Sets one household budget line from a month on (it stays until changed). Lines: ${LINES.map((l) => `${l.key} (${l.label})`).join(', ')}. amount null puts the line back to the standard bracket's share of Cash Flow's total. Cash Flow spends the lines' total.`,
     body: { key: 'the line', amount: 'dollars a month, or null', from_month: 'YYYY-MM (default this month)' },
     example: { key: 'groceries', amount: 1400, from_month: '2026-11' },
+  }, {
+    name: 'trading_fills', method: 'POST', path: '/api/sentinel/actions/trading/fills',
+    description: 'Every fill in the brokerage account into the trading journal (the Grok bot, daily). A fill sent again (same id) replaces the earlier copy. Any bad line and nothing is saved.',
+    body: { fills: '[{ id: broker execution id, time: ISO with offset, symbol (stock) or occ / underlying+type+strike+expiry (option), side: buy|sell, quantity: shares or contracts, price: a share, fees?, effect?: open|close, realized_pnl?: the broker\'s figure on a closing fill }]', account: 'optional', by: 'who sent it' },
+    example: { fills: [{ id: 'X91823', time: '2026-12-03T10:02:11-05:00', occ: 'NVDA261219C00190000', side: 'sell', quantity: 1, price: 2.15, fees: 0.65, effect: 'open' }] },
+  }, {
+    name: 'trading_eod', method: 'POST', path: '/api/sentinel/actions/trading/eod',
+    description: 'The account at a close (the Grok bot, after 4 pm New York): every position with its open P&L, for the P&L calendar\'s unrealized. Sending a day again replaces it.',
+    body: { date: 'YYYY-MM-DD', positions: '[{ symbol or occ / underlying+type+strike+expiry, quantity (negative = sold), avg_cost, mark, unrealized_pnl? }]', unrealized_pnl: 'optional: the account total', account_value: 'optional', by: 'who sent it' },
+  }, {
+    name: 'trading_why', method: 'POST', path: '/api/sentinel/actions/trading/why',
+    description: 'Why a trade was taken, on its opening fill (Moretti or Claude; never the bot). setup is a short name the journal groups by (e.g. "drop rule covered call", "earnings put"), so keep names consistent.',
+    body: { fill_id: 'the opening fill\'s id', why: 'the reason, in words', setup: 'optional short name', by: 'Vince Moretti or Claude' },
+  }, {
+    name: 'trading_judgement', method: 'POST', path: '/api/sentinel/actions/trading/judgement',
+    description: 'A trading day judged (Moretti): what worked, what didn\'t, against Jake\'s rules. Read GET /api/sentinel/actions/trading/day?date= first. Sending a day again replaces it.',
+    body: { date: 'YYYY-MM-DD', judgement: 'in words', grade: 'optional A–F', by: 'Vince Moretti' },
+  }, {
+    name: 'trading_day', method: 'GET', path: '/api/sentinel/actions/trading/day?date=YYYY-MM-DD',
+    description: 'One trading day: realized, change in unrealized, P&L, every fill, the trades opened and closed (with their notes), the positions at the close, the judgement.',
+  }, {
+    name: 'trading_journal', method: 'GET', path: '/api/sentinel/actions/trading/journal?from=&to=',
+    description: 'The journal: win rate, average win and loss, profit factor, expectancy; net and win rate by setup, structure, stock and holding time; the trades; trades with no note yet; the judgements.',
   }],
 }));
 
@@ -229,5 +257,18 @@ router.post('/positions', ah(async (req, res) => {
     res.status(e.status).json({ error: e.message });
   }
 }));
+
+// The trading journal (lib/trading.js, Dec 3): the Grok bot's fills and closes, Moretti's notes and judgements.
+const trade = (fn) => ah(async (req, res) => {
+  try { res.json(await fn(req)); } catch (e) { if (!e.status) throw e; res.status(e.status).json({ error: e.message }); }
+});
+const tradingLib = () => import('../lib/trading.js');
+const sentBy = (req) => (req.body?.by ? String(req.body.by).slice(0, 80) : null);
+router.post('/trading/fills', trade(async (req) => (await tradingLib()).saveFills(req.body || {}, { by: sentBy(req) })));
+router.post('/trading/eod', trade(async (req) => (await tradingLib()).saveEod(req.body || {}, { by: sentBy(req) })));
+router.post('/trading/why', trade(async (req) => (await tradingLib()).setWhy(req.body || {})));
+router.post('/trading/judgement', trade(async (req) => (await tradingLib()).setJudgement(req.body || {})));
+router.get('/trading/day', trade(async (req) => (await tradingLib()).dayView(req.query.date)));
+router.get('/trading/journal', trade(async (req) => (await tradingLib()).journal({ from: req.query.from || null, to: req.query.to || null })));
 
 export default router;
