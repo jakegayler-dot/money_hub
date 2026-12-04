@@ -1,7 +1,7 @@
 // The trading book (Jake, Nov 24, with his options income brief): structures, their money, his rules and caps. Pure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { structures, ruleChecks, capCheck, DEFAULTS, sectorOf } from '../lib/options/book.js';
+import { structures, ruleChecks, capCheck, DEFAULTS, sectorOf, structureGreeks } from '../lib/options/book.js';
 
 const NOW = new Date('2026-11-24T16:00:00Z'); // Tuesday, 11 am New York
 const L = (side, type, strike, expiry, premium, contracts = 1) => ({ side, type, strike, expiry, premium, contracts });
@@ -26,6 +26,17 @@ test('legs become structures: put credit spreads, an iron condor, debit spreads,
   assert.equal(naked[0].kind, 'short_call'); assert.equal(naked[0].max_loss, null);
   assert.equal(structures([L('short', 'put', 38, '2026-11-27', 0.4), L('long', 'put', 33, '2026-11-27', 0)])[0].missing_premium, true);
   assert.equal(sectorOf('SLV'), 'Silver'); assert.equal(sectorOf('XYZ', { sectors: { XYZ: 'Gold' } }), 'Gold');
+});
+
+// Dec 3 (Vince's risk strip on Andrew's markets card: "what pays is theta ... and delta: how wrong he is if it rips").
+test('a structure\'s delta and theta: a put credit spread is long delta and earns time; no price, no greeks', () => {
+  const [pcs] = structures([L('short', 'put', 38, '2026-12-04', 0.42), L('long', 'put', 32, '2026-12-04', 0.02)]);
+  const g = structureGreeks(pcs, 40, NOW);
+  assert.ok(g.delta > 0, `delta ${g.delta}`);
+  assert.ok(g.theta > 0, `theta ${g.theta}: time pays the seller`);
+  const [lp] = structures([L('long', 'put', 38, '2026-12-04', 0.42)]);
+  assert.ok(structureGreeks(lp, 40, NOW).theta < 0, 'a bought put pays time');
+  assert.deepEqual(structureGreeks(pcs, null, NOW), { delta: null, theta: null });
 });
 
 test('his management rules: through a sold strike, the half-day, profit target and stop', () => {

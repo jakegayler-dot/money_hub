@@ -7,7 +7,7 @@
 // volatility, 50% when none is known, said). Money Hub never trades: staged positions are his plans (status 'planned').
 import { pool, getSetting } from '../../db.js';
 import { days } from './market.js';
-import { daysTo, bsPrice, EARLY_CLOSES, isTradingDay } from './strategy.js';
+import { daysTo, bsPrice, EARLY_CLOSES, isTradingDay, positionGreeks } from './strategy.js';
 import { toISODate } from '../dates.js';
 
 const KEY = 'trading_book';
@@ -175,6 +175,16 @@ export function ruleChecks(st, S, { now = new Date(), settings = DEFAULTS } = {}
   return { pnl_now: pnl, close_cost: r2(closeCost), dte: r2(dte), checks: out };
 }
 
+/**
+ * A structure's delta (share-equivalents) and theta (US$ a calendar day, as the covered-call page shows it), at each leg's IV, 50%
+ * when none is known (pure). Dec 3: Vince's risk strip on Andrew's markets card. No price, no greeks.
+ */
+export function structureGreeks(st, price, now = new Date()) {
+  if (!(Number(price) > 0)) return { delta: null, theta: null };
+  const g = positionGreeks({ price, shares: 0, legs: st.legs }, now);
+  return { delta: g.delta, theta: g.theta };
+}
+
 /** The book against his caps (pure). groups: [{ symbol, sector, structures: [{ max_loss, staged }] }] */
 export function capCheck(groups, s = DEFAULTS, { withStaged = false } = {}) {
   const acct = s.account_usd;
@@ -219,6 +229,7 @@ export async function tradingBook(now = new Date()) {
       const prev = price != null && d?.quote?.change != null ? price - Number(d.quote.change) : null;
       const pnlPrev = prev > 0 ? r2(st.net + valueNow(st, prev, new Date(now.getTime() - 86400e3))) : null;
       g.structures.push({ ...st, position_id: r.id, staged, source: r.source || 'manual', iv_assumed: st.legs.some((l) => !l.iv), ...rc, pnl_prev: pnlPrev,
+        ...structureGreeks(st, price, now),
         distance: price ? st.short_strikes.map((k) => ({ ...k, pct: r2(((price - k.strike) / k.strike) * 100) })) : [] });
     }
   }
@@ -237,7 +248,7 @@ export async function tradingBook(now = new Date()) {
   return {
     as_of: now.toISOString(), today, settings: s, sectors_known: DEFAULT_SECTORS,
     underlyings: list,
-    totals: { credit: sum('credit'), debit: sum('debit'), max_loss: sum('max_loss'), pnl_now: sum('pnl_now'), structures: list.flatMap((g) => g.structures).filter((x) => !x.staged).length,
+    totals: { credit: sum('credit'), debit: sum('debit'), max_loss: sum('max_loss'), pnl_now: sum('pnl_now'), delta: sum('delta'), theta: sum('theta'), structures: list.flatMap((g) => g.structures).filter((x) => !x.staged).length,
       staged: list.flatMap((g) => g.structures).filter((x) => x.staged).length },
     caps: open, caps_with_staged: withStaged,
     half_days: Object.entries(EARLY_CLOSES).filter(([d]) => d >= today).map(([date, ny]) => ({ date, closes_ny: ny })),
