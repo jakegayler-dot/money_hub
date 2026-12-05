@@ -403,3 +403,13 @@ export async function journal({ from = null, to = null } = {}) {
       .map((d) => ({ date: d.day, text: d.judgement, grade: d.grade, by: d.judged_by })),
   };
 }
+
+/** The account's real size (Dec 5: Andrew's markets panel showed Wealthsimple at the Trading book's default US$17,700 plus the open
+ *  spreads' P&L, which no closed trade ever changed). The broker's own account value at its latest close when the bot sent one, and
+ *  the realized P&L by day, so a size he set by hand can be carried forward by the trades closed since. */
+export async function accountNow() {
+  const { days, daily } = await load();
+  const close = [...days].reverse().find((d) => d.account_value != null) || null;
+  const realizedByDay = Object.fromEntries(Object.values(daily).map((x) => [x.date, x.realized]));
+  return { close: close ? { value: close.account_value, date: close.day } : null, realizedByDay };
+}

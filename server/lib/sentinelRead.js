@@ -1343,11 +1343,19 @@ def({
   name: 'trading_book', mode: 'js', idType: 'text', summary: true,
   description: "SUMMARY. Jake's Wealthsimple options book as the Trading book page shows it (lib/options/book.js): one row a structure (put or call credit spread, iron condor, debit spreads, single legs), open or staged (his plans; Money Hub never trades). symbol, sector, price (live) and day (its move); kind, label, expiry, contracts, credit or debit, max_loss, max_gain, breakevens; pnl_now and pnl_prev (at the previous close) by Black-Scholes at each leg's IV, 50% where none is known (iv_assumed); close_cost; dte; checks: his own management rules and caps in words (profit take, stop, through or near a sold strike, expiry, half-day, superficial-loss block). account_usd is the account size he set on the page. US$.",
   fields: ['id', 'symbol', 'sector', 'price', 'day', 'kind', 'label', 'core', 'expiry', 'contracts', 'credit', 'debit', 'net', 'max_loss', 'max_gain', 'breakevens', 'pnl_now', 'pnl_prev', 'close_cost', 'dte', 'staged', 'iv_assumed', 'checks', 'account_usd',
-    'delta', 'theta', 'book_max_loss', 'cap_total', 'cap_breaches'],
+    'delta', 'theta', 'book_max_loss', 'cap_total', 'cap_breaches', 'account_source', 'account_close', 'account_set_at', 'realized_since_set'],
   search: ['symbol', 'kind'], date: 'expiry', filters: [],
   load: async () => {
-    const { tradingBook } = await import('./options/book.js');
+    const { tradingBook, DEFAULTS } = await import('./options/book.js');
     const b = await tradingBook();
+    // Which account size is real (Dec 5): the broker's value at its latest close (the bot's submit_close), else a size he set on the
+    // page (plus the trades closed since he set it), else Money Hub's default, which is not his account.
+    const acct = await (await import('./trading.js')).accountNow().catch(() => ({ close: null, realizedByDay: {} }));
+    const setAt = b.settings.account_set_at || null;
+    const isSet = !!setAt || Number(b.settings.account_usd) !== DEFAULTS.account_usd;
+    const sinceDay = setAt ? new Date(setAt).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null;
+    const realizedSince = sinceDay ? Math.round(Object.entries(acct.realizedByDay).filter(([d]) => d >= sinceDay).reduce((a, [, v]) => a + (Number(v) || 0), 0) * 100) / 100 : null;
+    const account = { account_source: acct.close ? 'broker' : isSet ? 'set' : 'default', account_close: acct.close, account_set_at: setAt, realized_since_set: realizedSince };
     return b.underlyings.flatMap((g) => g.structures.map((st, i) => ({
       id: `${st.position_id}:${st.expiry}:${st.kind}:${i}`, symbol: g.symbol, sector: g.sector, price: g.price, day: g.day,
       kind: st.kind, label: st.label, core: st.core, expiry: st.expiry, contracts: st.contracts, credit: st.credit, debit: st.debit, net: st.net,
@@ -1355,7 +1363,7 @@ def({
       dte: st.dte, staged: st.staged, iv_assumed: st.iv_assumed, checks: st.checks.map((c) => `${c.level}: ${c.text}`), account_usd: b.settings.account_usd,
       // Dec 3 (Vince's risk strip on Andrew's markets card): this structure's delta (share-equivalents) and theta (US$ a calendar day),
       // and the whole book's max loss against the 30%-of-account cap with the open book's cap breaches (the same on every row).
-      delta: st.delta ?? null, theta: st.theta ?? null, book_max_loss: b.caps.total, cap_total: b.caps.caps.total, cap_breaches: b.caps.breaches.map((x) => `${x.cap}: ${x.what}`),
+      delta: st.delta ?? null, theta: st.theta ?? null, book_max_loss: b.caps.total, cap_total: b.caps.caps.total, cap_breaches: b.caps.breaches.map((x) => `${x.cap}: ${x.what}`), ...account,
     })));
   },
 });
