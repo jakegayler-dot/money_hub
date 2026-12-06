@@ -332,6 +332,22 @@ test('loans, loan payments, cards, contracts, vendors read like the app', () => 
   assert.deepEqual((await read('/vendors?has_balance=true')).body.rows.map((v) => v.name).sort(), ['Co-op', 'SaskPower']);
 }));
 
+test('credit_standing: scores, cards, loans and the lender checks in one row (#359)', () => withKey(async () => {
+  const [c] = (await read('/credit_standing')).body.rows;
+  const tu = c.scores.find((s) => s.bureau === 'transunion');
+  assert.equal(tu.latest.score, 633); // the reading Jake gave Grant on Dec 6, entered once by schema.sql
+  assert.equal(tu.band, 'Fair');
+  assert.equal(c.scores.find((s) => s.bureau === 'equifax').latest, null);
+  const card = c.cards.find((x) => x.name === 'Visa Gold');
+  assert.equal(card.utilization_pct, 15);
+  assert.equal(card.flagged, false);
+  assert.equal(card.balance_from, 'money_hub');
+  assert.equal(c.loans[0].outstanding, 48400);
+  assert.equal(c.lates.loan_payments_not_recorded.length, 1); // unpaid past due: not counted as late
+  assert.equal(c.checks.find((k) => k.key === 'score').status, 'problem');
+  assert.match(c.checks.find((k) => k.key === 'score').detail, /Equifax not read yet/);
+}));
+
 // ---- Summaries ----------------------------------------------------------------
 
 test('balances: every account and card, with totals', () => withKey(async () => {

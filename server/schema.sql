@@ -1966,3 +1966,68 @@ CREATE TABLE IF NOT EXISTS trade_days (
   judged_by     TEXT,
   judged_at     TIMESTAMPTZ
 );
+
+-- Credit and lending standing (Jake, Dec 6, #359, asked in Grant Ashby's chat; lib/credit.js, page Credit & lending /credit):
+-- what a lender would see. Scores by bureau and the date each was read; each card's balance, limit, minimum and due date as he
+-- read them (history kept: every reading is a row); and what's on his credit report (late payments, collections, inquiries).
+-- Loans, card statements and debt coverage come from Money Hub itself. Nothing here is a guess: a figure is what he entered.
+CREATE TABLE IF NOT EXISTS credit_scores (
+  id          SERIAL PRIMARY KEY,
+  bureau      TEXT NOT NULL CHECK (bureau IN ('transunion', 'equifax')),
+  score       INTEGER NOT NULL CHECK (score BETWEEN 300 AND 900),
+  read_on     DATE NOT NULL,
+  source      TEXT,                      -- where it was read: Credit Karma, Borrowell, the bank's app, a lender's pull
+  notes       TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (bureau, read_on)
+);
+CREATE TABLE IF NOT EXISTS credit_card_readings (
+  id               SERIAL PRIMARY KEY,
+  credit_card_id   INTEGER NOT NULL REFERENCES credit_cards(id) ON DELETE CASCADE,
+  read_on          DATE NOT NULL,
+  balance          NUMERIC(14,2) NOT NULL,
+  credit_limit     NUMERIC(14,2),
+  minimum_payment  NUMERIC(14,2),
+  due_date         DATE,
+  due_confirmed    BOOLEAN NOT NULL DEFAULT false,   -- true once the due date is read off a statement
+  source           TEXT,
+  notes            TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS credit_card_readings_card ON credit_card_readings (credit_card_id, read_on);
+CREATE TABLE IF NOT EXISTS credit_report_marks (
+  id          SERIAL PRIMARY KEY,
+  kind        TEXT NOT NULL CHECK (kind IN ('late_payment', 'collection', 'inquiry', 'other')),
+  bureau      TEXT CHECK (bureau IN ('transunion', 'equifax')),
+  creditor    TEXT,
+  on_date     DATE NOT NULL,
+  days_late   INTEGER,
+  notes       TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- When a loan's term matures (comes up for renewal or is due in full): not the end of the amortization. Set on the credit page.
+ALTER TABLE loans ADD COLUMN IF NOT EXISTS matures_on DATE;
+
+-- The figures Jake gave Grant on Dec 6 (#359), entered once (a flag, so a reading he deletes stays deleted). A card that isn't in
+-- Money Hub by that name gets no reading.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'credit_seed_359') THEN
+    INSERT INTO credit_scores (bureau, score, read_on, source, notes)
+      VALUES ('transunion', 633, '2026-12-06', 'Jake, in Grant Ashby''s chat', 'Fair; down 45 points since he joined')
+      ON CONFLICT (bureau, read_on) DO NOTHING;
+    INSERT INTO credit_card_readings (credit_card_id, read_on, balance, credit_limit, minimum_payment, due_date, due_confirmed, source, notes)
+      SELECT id, '2026-12-06', 4865, 5000, 53, '2026-12-14', false, 'Jake, in Grant Ashby''s chat', '29.9% interest; due date not yet confirmed from a statement'
+      FROM credit_cards WHERE name ILIKE '%capital one%' OR issuer ILIKE '%capital one%'
+      ORDER BY (status = 'active') DESC, id LIMIT 1;
+    INSERT INTO credit_card_readings (credit_card_id, read_on, balance, credit_limit, source)
+      SELECT id, '2026-12-06', 0, 4000, 'Jake, in Grant Ashby''s chat'
+      FROM credit_cards WHERE name ILIKE '%fairstone%' OR issuer ILIKE '%fairstone%'
+      ORDER BY (status = 'active') DESC, id LIMIT 1;
+    -- The FCC acreage mortgage: 8.35% fixed, matures March 1, 2028 (only the loan at FCC with that rate).
+    UPDATE loans SET matures_on = '2028-03-01'
+      WHERE matures_on IS NULL AND interest_rate_pct = 8.35
+        AND (lender ILIKE '%fcc%' OR lender ILIKE '%farm credit%' OR name ILIKE '%fcc%');
+    INSERT INTO settings (key, value) VALUES ('credit_seed_359', 'true') ON CONFLICT (key) DO NOTHING;
+  END IF;
+END $$;

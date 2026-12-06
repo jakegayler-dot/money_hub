@@ -16,6 +16,7 @@ import Ledgers from './pages/Ledgers.jsx';
 import Loans from './pages/Loans.jsx';
 import Expenses from './pages/Expenses.jsx';
 import CreditCards from './pages/CreditCards.jsx';
+import Credit from './pages/Credit.jsx';
 import Review from './pages/Review.jsx';
 import Books from './pages/Books.jsx';
 import Tax from './pages/Tax.jsx';
@@ -78,6 +79,7 @@ export default function App() {
           <Route path="/expenses" element={<Expenses />} />
           <Route path="/purchase-evaluator" element={<Navigate to="/cash-flow?whatif=new" replace />} />
           <Route path="/credit-cards" element={<CreditCards />} />
+          <Route path="/credit" element={<Credit />} />
           <Route path="/review" element={<Review />} />
           <Route path="/books" element={<Books />} />
           <Route path="/tax" element={<Tax />} />

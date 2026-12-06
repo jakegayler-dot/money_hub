@@ -25,6 +25,7 @@ export const GROUPS = [
     { to: '/personal', label: 'Spending & budget' },
     { to: '/cash-flow', label: 'Cash flow' },
     { to: '/goals', label: 'Goals' },
+    { to: '/credit', label: 'Credit & lending' },
     { to: '/bills', label: 'Bills' },
     { to: '/land-rent', label: 'Land rent' },
     { to: '/invoices', label: 'Invoices & receipts' },
