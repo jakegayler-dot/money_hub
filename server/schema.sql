@@ -2031,3 +2031,38 @@ DO $$ BEGIN
     INSERT INTO settings (key, value) VALUES ('credit_seed_359', 'true') ON CONFLICT (key) DO NOTHING;
   END IF;
 END $$;
+
+-- The spread desk (Jake, Dec 6: "a fairly well constrained trading agent for me, all it does is manage a small account selling
+-- option spreads using the system we have established"; Vince Moretti runs it, Jake places every order himself in Wealthsimple).
+-- lib/options/tickets.js. One row a ticket, kept whatever became of it (refused, declined, expired, filled): the desk's log.
+CREATE TABLE IF NOT EXISTS spread_tickets (
+  id          SERIAL PRIMARY KEY,
+  trade_day   DATE NOT NULL,                  -- New York date it's good for
+  action      TEXT NOT NULL CHECK (action IN ('open', 'close')),
+  mode        TEXT NOT NULL CHECK (mode IN ('paper', 'live')),
+  symbol      TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  expiry      DATE NOT NULL,
+  contracts   INTEGER NOT NULL,
+  legs        JSONB NOT NULL,                 -- [{ type put|call, side short|long, strike }]
+  width       NUMERIC(10,2) NOT NULL,
+  limit_price NUMERIC(10,2) NOT NULL,         -- a share: open, the least credit; close, the most debit
+  max_loss    NUMERIC(12,2),
+  price_at    NUMERIC(14,4),                  -- the stock when it was proposed
+  position_id INTEGER,                        -- live close: the book's position
+  paper_of    INTEGER,                        -- paper close: the paper position (an open ticket)
+  reason      TEXT,
+  proposed_by TEXT,
+  checks      JSONB NOT NULL DEFAULT '[]',
+  status      TEXT NOT NULL CHECK (status IN ('refused', 'proposed', 'approved', 'declined', 'cancelled', 'expired', 'filled', 'paper_open', 'paper_closed')),
+  decided_at  TIMESTAMPTZ,
+  decided_by  TEXT,
+  filled_at   TIMESTAMPTZ,
+  fill_price  NUMERIC(10,4),
+  closed_on   DATE,
+  close_price NUMERIC(10,4),
+  realized    NUMERIC(12,2),
+  notes       TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS spread_tickets_status ON spread_tickets (status, trade_day);

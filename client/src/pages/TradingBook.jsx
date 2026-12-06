@@ -99,6 +99,7 @@ export default function TradingBook() {
 
       <Caps caps={caps} settings={b.settings} staged={staged} />
       {showSet && <Settings b={b} onSaved={(d) => setB(d)} />}
+      <SpreadDesk />
     </div>
   );
 }
@@ -235,6 +236,74 @@ function Settings({ b, onSaved }) {
       <div className="tb-fields">{Object.keys(sec).map((k) => <label className="tb-field" key={k}><span>{k}</span><input value={sec[k]} onChange={(e) => setSec({ ...sec, [k]: e.target.value })} /></label>)}</div>
       {s.blocks?.length > 0 && <div className="tb-small tb-muted" style={{ marginTop: 10 }}>Blocked: {s.blocks.map((x) => `${x.symbol} until ${day(x.until)} (${x.why})`).join(' · ')}</div>}
       <div style={{ marginTop: 12, display: 'flex', gap: 10, alignItems: 'center' }}><button className="tb-btn tb-btn-gold" onClick={save}>Save</button>{msg && <span className="tb-small tb-muted">{msg}</span>}</div>
+    </section>
+  );
+}
+
+// The spread desk (Dec 6): Vince proposes tickets inside these limits; nothing is placed until you approve it here (or tap it in
+// Andrew's chat) and, live, put the order in Wealthsimple yourself at the limit price or better. Paper fills on paper.
+const LIMIT_KEYS = ['dte_min', 'dte_max', 'short_otm_pct', 'width_max', 'min_credit_pct', 'max_open', 'max_contracts', 'daily_loss_usd', 'weekly_loss_usd'];
+const STATUS = { refused: 'Refused by the rules', proposed: 'Waiting for you', approved: 'Approved: place it in Wealthsimple', declined: 'Declined', cancelled: 'Withdrawn',
+  expired: 'Expired', filled: 'Filled', paper_open: 'Paper: open', paper_closed: 'Paper: closed' };
+
+function SpreadDesk() {
+  const [v, setV] = useState(null);
+  const [err, setErr] = useState(null);
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [showLog, setShowLog] = useState(false);
+  const take = (d) => { setV(d); setErr(null); setF({ ...Object.fromEntries(LIMIT_KEYS.map((k) => [k, d.desk[k] ?? ''])), symbols: (d.desk.symbols || []).join(', '), no_earnings: d.desk.no_earnings, on: d.desk.on, mode: d.desk.mode }); };
+  const load = useCallback(() => send('GET', '/api/options/desk').then(take).catch((e) => setErr(e.message)), []);
+  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+  if (err && !v) return <section className="tb-card tb-err">Spread desk: {err}</section>;
+  if (!v || !f) return null;
+  const save = (extra = {}) => {
+    const body = { ...Object.fromEntries(LIMIT_KEYS.map((k) => [k, f[k] === '' ? null : f[k]])), symbols: String(f.symbols || '').split(/[\s,]+/).filter(Boolean), no_earnings: f.no_earnings, on: f.on, mode: f.mode, ...extra };
+    return send('PUT', '/api/options/desk', body).then((d) => { take(d); setMsg('Saved.'); }).catch((e) => setMsg(e.message));
+  };
+  const act = (id, what) => { setBusy(id); send('POST', `/api/options/tickets/${id}/${what}`).then(load).catch((e) => setMsg(e.message)).finally(() => setBusy(null)); };
+  const Ticket = ({ t, buttons }) => (
+    <div className="tb-card" style={{ margin: '8px 0', padding: 12 }}>
+      <div className="tb-small tb-muted">{t.action === 'close' ? 'Close' : 'Open'} · {t.mode === 'live' ? 'LIVE' : 'paper'} · {STATUS[t.status] || t.status} · by {t.proposed_by || '—'}</div>
+      <div style={{ margin: '6px 0' }}>{t.order}</div>
+      {t.reason && <div className="tb-small tb-muted">Why: {t.reason}</div>}
+      {Array.isArray(t.checks) && t.checks.length > 0 && <div className="tb-small" style={{ marginTop: 6 }}>{t.checks.map((c) => <div key={c.rule} className={c.ok ? 'tb-muted' : 'tb-err'}>{c.ok ? '✓' : '✗'} {c.text}</div>)}</div>}
+      {buttons && <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+        <button className="tb-btn tb-btn-gold" disabled={busy === t.id} onClick={() => act(t.id, 'approve')}>Approve</button>
+        <button className="tb-btn" disabled={busy === t.id} onClick={() => act(t.id, 'decline')}>Decline</button></div>}
+    </div>
+  );
+  const num = (k) => <label className="tb-field" key={k}><span>{v.required[k]}</span><input type="number" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
+  return (
+    <section className="tb-card">
+      <div className="tb-h2">Spread desk (Vince)</div>
+      <div className="tb-small tb-muted">Vince proposes; the rules below are checked in code; nothing happens until you approve. Live tickets you place in Wealthsimple yourself, as one order, at the limit or better, that day only.</div>
+      <div style={{ display: 'flex', gap: 14, alignItems: 'center', margin: '10px 0' }}>
+        <label className="tb-check"><input type="checkbox" checked={!!f.on} onChange={(e) => setF({ ...f, on: e.target.checked })} /> Desk on</label>
+        <label className="tb-check"><input type="radio" checked={f.mode === 'paper'} onChange={() => setF({ ...f, mode: 'paper' })} /> Paper</label>
+        <label className="tb-check"><input type="radio" checked={f.mode === 'live'} disabled={v.missing.length > 0} onChange={() => setF({ ...f, mode: 'live' })} /> Live</label>
+        <span className="tb-small tb-muted">Today {day(v.today)} · realized today {usd(v.realized_today)} · this week {usd(v.realized_week)}</span>
+      </div>
+      {v.missing.length > 0 && <div className="tb-small tb-err" style={{ marginBottom: 8 }}>Nothing opens until these are set: {v.missing.map((m) => m.what).join('; ')}.</div>}
+      <div className="tb-fields">
+        <label className="tb-field"><span>{v.required.symbols}</span><input value={f.symbols} placeholder="IWM, SPY" onChange={(e) => setF({ ...f, symbols: e.target.value })} /></label>
+        {LIMIT_KEYS.map(num)}
+      </div>
+      <label className="tb-check" style={{ marginTop: 8 }}><input type="checkbox" checked={!!f.no_earnings} onChange={(e) => setF({ ...f, no_earnings: e.target.checked })} /> No earnings before expiry</label>
+      <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' }}><button className="tb-btn tb-btn-gold" onClick={() => save()}>Save limits</button>{msg && <span className="tb-small tb-muted">{msg}</span>}</div>
+
+      <div className="tb-h2" style={{ marginTop: 16 }}>Waiting for you ({v.waiting.length})</div>
+      {v.waiting.length ? v.waiting.map((t) => <Ticket key={t.id} t={t} buttons />) : <div className="tb-small tb-muted">No tickets today.</div>}
+      {v.approved.length > 0 && <><div className="tb-h2" style={{ marginTop: 16 }}>Approved, to place in Wealthsimple</div>{v.approved.map((t) => <Ticket key={t.id} t={t} />)}
+        <div className="tb-small tb-muted">Each fills here when its fills come in from Wealthsimple.</div></>}
+
+      <div className="tb-h2" style={{ marginTop: 16 }}>Paper book · realized {usd(v.paper.realized)}</div>
+      {v.paper.open.length ? v.paper.open.map((t) => <Ticket key={t.id} t={t} />) : <div className="tb-small tb-muted">No paper positions open.</div>}
+      {v.paper.closed.length > 0 && <div className="tb-small" style={{ marginTop: 6 }}>{v.paper.closed.map((t) => <div key={t.id}>{t.symbol} {t.kind?.replace(/_/g, ' ')} {t.expiry}: <b className={sgn(t.realized)}>{money(t.realized)}</b>{t.closed_on ? ` · closed ${day(t.closed_on)}` : ''}</div>)}</div>}
+
+      <button className="tb-link" style={{ marginTop: 12 }} onClick={() => setShowLog((x) => !x)}>{showLog ? 'Hide' : 'Show'} the log ({v.log.length})</button>
+      {showLog && v.log.map((t) => <Ticket key={t.id} t={t} />)}
     </section>
   );
 }

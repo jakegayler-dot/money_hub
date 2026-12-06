@@ -16,6 +16,7 @@ import { usdCad } from '../lib/options/fx.js';
 import { getRules, saveRules, scan, plan, strikes, legPrice, spreads, alertFeed, alertsSeen, dataStatus, saveToken, positions, positionFields, lastSync, WIDE } from '../lib/options/desk.js';
 import { optionCash, saveSource, tagEntry, untagEntry, insurance } from '../lib/options/cash.js';
 import { tradingBook, saveBookSettings } from '../lib/options/book.js';
+import { deskView, saveDesk, decide as decideTicket, propose as proposeTicket } from '../lib/options/tickets.js';
 
 const router = Router();
 const sym = (s) => {
@@ -70,6 +71,13 @@ router.delete('/cash/:id', ah(async (req, res) => res.json(await untagEntry(req.
 // The trading book (Nov 24): every open and staged position sorted into its structures, priced, against his caps and rules.
 router.get('/book', ah(async (req, res) => res.json(await tradingBook())));
 router.put('/book/settings', ah(async (req, res) => { try { await saveBookSettings(req.body || {}); res.json(await tradingBook()); } catch (e) { fail(res, e); } }));
+// The spread desk (Dec 6, lib/options/tickets.js): its limits, tickets and paper book. Only here (signed in, or through Andrew after
+// Jake's tap) is a ticket approved or a limit changed; Vince proposes through the action key and can't do either.
+router.get('/desk', ah(async (req, res) => res.json(await deskView())));
+router.put('/desk', ah(async (req, res) => { try { await saveDesk(req.body || {}); res.json(await deskView()); } catch (e) { fail(res, e); } }));
+router.post('/tickets', ah(async (req, res) => { try { res.status(201).json(await proposeTicket(req.body || {}, { by: 'jake' })); } catch (e) { fail(res, e); } }));
+router.post('/tickets/:id/approve', ah(async (req, res) => { try { res.json(await decideTicket(req.params.id, 'approve', { by: 'jake' })); } catch (e) { fail(res, e); } }));
+router.post('/tickets/:id/decline', ah(async (req, res) => { try { res.json(await decideTicket(req.params.id, 'decline', { by: 'jake' })); } catch (e) { fail(res, e); } }));
 router.get('/sync', ah(async (req, res) => res.json(await lastSync())));
 router.get('/positions', ah(async (req, res) => { try { res.json(await positions()); } catch (e) { fail(res, e); } }));
 router.post('/positions', ah(async (req, res) => {
