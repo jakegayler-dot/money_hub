@@ -17,6 +17,7 @@ import { daysTo, isTradingDay } from './strategy.js';
 import { nyDate, accountNow } from '../trading.js';
 import { nextEarnings, inside } from './earnings.js';
 import { toISODate } from '../dates.js';
+import { volReading, premiumPct, realizedFor, screen } from './vol.js';
 
 const KEY = 'spread_desk';
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -25,8 +26,9 @@ const LABEL = { put_credit_spread: 'put credit spread', call_credit_spread: 'cal
 
 // Nothing is assumed for him: every limit starts unset and opening waits until he sets them all (the page says which).
 export const DESK_DEFAULTS = { on: false, mode: 'paper', symbols: [], dte_min: null, dte_max: null, short_otm_pct: null, width_max: null,
-  min_credit_pct: null, max_open: null, max_contracts: null, daily_loss_usd: null, weekly_loss_usd: null, no_earnings: true };
-export const REQUIRED = { symbols: 'the stocks it may trade', dte_min: 'fewest days to expiry', dte_max: 'most days to expiry', short_otm_pct: 'how far out of the money the sold strike must be (%)',
+  min_credit_pct: null, max_open: null, max_contracts: null, daily_loss_usd: null, weekly_loss_usd: null, no_earnings: true,
+  vol_premium_pct: null, rv_days: 20 }; // the edge (Dec 6, vol.js): implied over realized, his least premium
+export const REQUIRED = { vol_premium_pct: "least volatility premium: the sold strike's implied volatility over the stock's realized (%)", symbols: 'the stocks it may trade', dte_min: 'fewest days to expiry', dte_max: 'most days to expiry', short_otm_pct: 'how far out of the money the sold strike must be (%)',
   width_max: 'widest spread (US$ between strikes)', min_credit_pct: 'least credit, as % of the width', max_open: 'most positions open at once',
   max_contracts: 'most contracts a ticket', daily_loss_usd: 'loss in a day that stops new trades (US$)', weekly_loss_usd: 'loss in a week that stops new trades (US$)' };
 
@@ -54,7 +56,7 @@ export async function saveDesk(c = {}) {
     s.symbols = [...new Set(c.symbols.map((x) => String(x || '').trim().toUpperCase()).filter((x) => /^[A-Z]{1,6}$/.test(x)))].slice(0, 20);
   }
   n('dte_min', 0, 365, true); n('dte_max', 0, 365, true); n('short_otm_pct', 0, 50); n('width_max', 0.5, 100); n('min_credit_pct', 1, 99);
-  n('max_open', 1, 50, true); n('max_contracts', 1, 100, true); n('daily_loss_usd', 1, 1e6); n('weekly_loss_usd', 1, 1e6);
+  n('vol_premium_pct', 0, 500); n('rv_days', 5, 120, true); n('max_open', 1, 50, true); n('max_contracts', 1, 100, true); n('daily_loss_usd', 1, 1e6); n('weekly_loss_usd', 1, 1e6);
   if (s.dte_min != null && s.dte_max != null && s.dte_min > s.dte_max) bad('fewest days to expiry is more than the most');
   if (s.on && s.mode === 'live' && missingLimits(s).length) bad(`Set every limit before trading live: ${missingLimits(s).map((k) => REQUIRED[k]).join('; ')}`);
   await pool.query(`INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2`, [KEY, JSON.stringify(s)]);
@@ -111,6 +113,16 @@ export function openChecks(t, ctx) {
   else for (const s of t.sides) {
     const pct = r2(s.type === 'put' ? ((ctx.price - s.short) / ctx.price) * 100 : ((s.short - ctx.price) / ctx.price) * 100);
     add(`otm_${s.type}`, pct >= d.short_otm_pct, `The sold ${s.short} ${s.type} is ${pct}% out of the money (at least ${d.short_otm_pct}%; ${t.symbol} at ${r2(ctx.price)}).`);
+  }
+  // The strategy (Jake, Dec 6: "selling option spreads on options that show a premium over the stocks volatility"): each sold
+  // strike's implied volatility over the stock's realized, by at least his premium.
+  const rv = ctx.vol?.rv;
+  if (!(rv > 0)) add('vol_premium', false, `No realized volatility for ${t.symbol} (its daily closes didn't load), so the premium can't be checked.`);
+  else for (const s of t.sides) {
+    const r = (ctx.vol.ivs || []).find((x) => x.type === s.type && Number(x.strike) === Number(s.short));
+    if (!r?.iv) { add(`vol_${s.type}`, false, `No implied volatility for the sold ${s.short} ${s.type}: no quote, and none read off Wealthsimple (give the leg's iv).`); continue; }
+    const p = premiumPct(r.iv, rv);
+    add(`vol_${s.type}`, p >= d.vol_premium_pct, `The sold ${s.short} ${s.type}: implied ${(r.iv * 100).toFixed(1)}% against ${ctx.vol.rv_days || d.rv_days}-day realized ${(rv * 100).toFixed(1)}%, a premium of ${p}% (at least ${d.vol_premium_pct}%; implied from ${r.source}).`);
   }
   if (d.no_earnings) {
     const e = ctx.earnings; const hit = inside(e, t.expiry);
@@ -189,9 +201,12 @@ export async function propose(body = {}, { by = 'trader', now = new Date(), deps
   let checks;
   if (t.action === 'open') {
     t.max_loss = ticketMaxLoss(t.width, t.limit_price, t.contracts);
-    const [risk, byDay, earn] = await Promise.all([riskOn(mode, today, book), realized(mode), desk.no_earnings ? (deps.earnings || nextEarnings)({ now }).catch(() => null) : null]);
+    const stated = new Map((Array.isArray(body.legs) ? body.legs : []).filter((l) => l?.side === 'short' && l.iv != null).map((l) => [`${String(l.type).toLowerCase()}:${Number(l.strike)}`, l.iv]));
+    const shorts = t.sides.map((s) => ({ type: s.type, strike: s.short, stated_iv: stated.get(`${s.type}:${s.short}`) }));
+    const [risk, byDay, earn, vol] = await Promise.all([riskOn(mode, today, book), realized(mode), desk.no_earnings ? (deps.earnings || nextEarnings)({ now }).catch(() => null) : null,
+      (deps.vol || volReading)(t.symbol, t.expiry, shorts, { rvDays: desk.rv_days || 20, price, deps, now }).catch(() => null)]);
     checks = openChecks(t, { desk, book, price, today, now, groups: risk.groups, open_count: risk.count, realized_today: sumDays(byDay, today, today),
-      realized_week: sumDays(byDay, weekStart(today), today), earnings: earn?.map?.get(t.symbol) || null, trading_day: (deps.isTradingDay || isTradingDay)(today) });
+      realized_week: sumDays(byDay, weekStart(today), today), vol, earnings: earn?.map?.get(t.symbol) || null, trading_day: (deps.isTradingDay || isTradingDay)(today) });
   } else {
     t.max_loss = null;
     checks = await closeChecks(t, mode);
@@ -319,5 +334,9 @@ export async function deskView(now = new Date()) {
     paper: { open: paper.filter((t) => t.status === 'paper_open'), closed: paper.filter((t) => t.status === 'paper_closed').slice(0, 30), realized: r2(paper.reduce((s, t) => s + (t.realized || 0), 0)) },
     realized_today: sumDays(byDay, today, today), realized_week: sumDays(byDay, weekStart(today), today),
     log: all.slice(0, 60),
+    realized_vol: Object.fromEntries(await Promise.all((desk.symbols || []).map(async (sym) => [sym, await realizedFor(sym, desk.rv_days || 20).catch(() => null)]))),
   };
 }
+
+/** The volatility screen for the desk's stocks (vol.js screen): where the options carry the premium today. */
+export async function deskScreen(deps = {}) { return screen(await deskSettings(), deps); }

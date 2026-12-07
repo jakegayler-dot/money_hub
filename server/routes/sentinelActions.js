@@ -273,6 +273,7 @@ router.get('/trading/journal', trade(async (req) => (await tradingLib()).journal
 // The spread desk (Dec 6): Vince proposes and withdraws tickets and reads the desk; approving and the limits are Jake's alone.
 const desk = () => import('../lib/options/tickets.js');
 router.get('/trading/desk', trade(async () => (await desk()).deskView()));
+router.get('/trading/screen', trade(async () => (await desk()).deskScreen()));
 router.post('/trading/tickets', trade(async (req) => (await desk()).propose(req.body || {}, { by: sentBy(req) || 'trader' })));
 router.post('/trading/tickets/:id/cancel', trade(async (req) => (await desk()).cancel(req.params.id)));
 

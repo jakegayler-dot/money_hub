@@ -242,7 +242,7 @@ function Settings({ b, onSaved }) {
 
 // The spread desk (Dec 6): Vince proposes tickets inside these limits; nothing is placed until you approve it here (or tap it in
 // Andrew's chat) and, live, put the order in Wealthsimple yourself at the limit price or better. Paper fills on paper.
-const LIMIT_KEYS = ['dte_min', 'dte_max', 'short_otm_pct', 'width_max', 'min_credit_pct', 'max_open', 'max_contracts', 'daily_loss_usd', 'weekly_loss_usd'];
+const LIMIT_KEYS = ['vol_premium_pct', 'rv_days', 'dte_min', 'dte_max', 'short_otm_pct', 'width_max', 'min_credit_pct', 'max_open', 'max_contracts', 'daily_loss_usd', 'weekly_loss_usd'];
 const STATUS = { refused: 'Refused by the rules', proposed: 'Waiting for you', approved: 'Approved: place it in Wealthsimple', declined: 'Declined', cancelled: 'Withdrawn',
   expired: 'Expired', filled: 'Filled', paper_open: 'Paper: open', paper_closed: 'Paper: closed' };
 
@@ -274,7 +274,7 @@ function SpreadDesk() {
         <button className="tb-btn" disabled={busy === t.id} onClick={() => act(t.id, 'decline')}>Decline</button></div>}
     </div>
   );
-  const num = (k) => <label className="tb-field" key={k}><span>{v.required[k]}</span><input type="number" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
+  const num = (k) => <label className="tb-field" key={k}><span>{v.required[k] || (k === 'rv_days' ? 'days of closes for realized volatility' : k)}</span><input type="number" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>;
   return (
     <section className="tb-card">
       <div className="tb-h2">Spread desk (Vince)</div>
@@ -285,6 +285,7 @@ function SpreadDesk() {
         <label className="tb-check"><input type="radio" checked={f.mode === 'live'} disabled={v.missing.length > 0} onChange={() => setF({ ...f, mode: 'live' })} /> Live</label>
         <span className="tb-small tb-muted">Today {day(v.today)} · realized today {usd(v.realized_today)} · this week {usd(v.realized_week)}</span>
       </div>
+      {Object.keys(v.realized_vol || {}).length > 0 && <div className="tb-small tb-muted" style={{ marginBottom: 8 }}>Realized volatility ({v.desk.rv_days || 20} days): {Object.entries(v.realized_vol).map(([k, x]) => `${k} ${x == null ? '—' : `${(x * 100).toFixed(1)}%`}`).join(' · ')}. A spread opens only where the sold strike's implied volatility is above this by at least your premium.</div>}
       {v.missing.length > 0 && <div className="tb-small tb-err" style={{ marginBottom: 8 }}>Nothing opens until these are set: {v.missing.map((m) => m.what).join('; ')}.</div>}
       <div className="tb-fields">
         <label className="tb-field"><span>{v.required.symbols}</span><input value={f.symbols} placeholder="IWM, SPY" onChange={(e) => setF({ ...f, symbols: e.target.value })} /></label>

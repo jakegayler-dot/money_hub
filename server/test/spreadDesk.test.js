@@ -20,9 +20,10 @@ before(async () => {
   pool.connect = async () => ({ query, release() {} });
 });
 
-const LIMITS = { symbols: ['IWM', 'SPY'], dte_min: 7, dte_max: 45, short_otm_pct: 3, width_max: 5, min_credit_pct: 20, max_open: 2, max_contracts: 2, daily_loss_usd: 300, weekly_loss_usd: 600 };
+const LIMITS = { vol_premium_pct: 20, symbols: ['IWM', 'SPY'], dte_min: 7, dte_max: 45, short_otm_pct: 3, width_max: 5, min_credit_pct: 20, max_open: 2, max_contracts: 2, daily_loss_usd: 300, weekly_loss_usd: 600 };
 const NOW = new Date('2026-12-07T15:00:00Z'); // Monday 10 a.m. New York
-const deps = { price: 240, earnings: async () => ({ map: new Map() }), isTradingDay: () => true, history: async () => [] };
+const deps = { price: 240, earnings: async () => ({ map: new Map() }), isTradingDay: () => true, history: async () => [],
+  vol: async (sym, exp, legs) => ({ rv: 0.18, rv_days: 20, ivs: legs.map((l) => ({ type: l.type, strike: l.strike, iv: 0.25, source: 'test' })) }) };
 const pcs = (sold = 230, bought = 225) => ({ action: 'open', symbol: 'IWM', kind: 'put_credit_spread', expiry: '2026-12-31', contracts: 1, limit_price: 1.2,
   legs: [{ type: 'put', side: 'short', strike: sold }, { type: 'put', side: 'long', strike: bought }], reason: 'Support at 232' });
 
@@ -37,13 +38,19 @@ test('a ticket is one of the core spreads, shaped right; its most loss is the wi
 
 test('nothing opens until every limit is set and the desk is on; the checks are code, each one said', () => {
   const t = { symbol: 'IWM', kind: 'put_credit_spread', expiry: '2026-12-31', contracts: 1, limit_price: 1.2, width: 5, sides: [{ type: 'put', short: 230, long: 225 }], max_loss: 380 };
-  const ctx = { desk: { ...DESK_DEFAULTS }, book: BOOK, price: 240, today: '2026-12-07', now: NOW, groups: [], open_count: 0, realized_today: 0, realized_week: 0, earnings: null, trading_day: true };
+  const ctx = { desk: { ...DESK_DEFAULTS }, book: BOOK, price: 240, today: '2026-12-07', now: NOW, groups: [], open_count: 0, realized_today: 0, realized_week: 0, earnings: null, trading_day: true,
+    vol: { rv: 0.18, rv_days: 20, ivs: [{ type: 'put', strike: 230, iv: 0.25, source: 'MarketData' }] } };
   const off = openChecks(t, ctx);
   assert.ok(off.some((c) => c.rule === 'limits' && !c.ok && /fewest days to expiry/.test(c.text)));
   const on = openChecks(t, { ...ctx, desk: { ...DESK_DEFAULTS, ...LIMITS, on: true } });
   assert.ok(on.every((c) => c.ok), JSON.stringify(on.filter((c) => !c.ok)));
   const fail = (over, rule) => assert.equal(openChecks({ ...t, ...over.t }, { ...ctx, desk: { ...DESK_DEFAULTS, ...LIMITS, on: true }, ...over.ctx }).find((c) => c.rule === rule)?.ok, false, rule);
   fail({ t: { symbol: 'TSLA' } }, 'symbol');
+  // The strategy: the sold strike's implied volatility over realized by his premium (25% over 18% is 38.9%; 20% over 18% is 11.1%).
+  assert.match(on.find((c) => c.rule === 'vol_put').text, /implied 25.0% against 20-day realized 18.0%, a premium of 38\.9% \(at least 20%/);
+  fail({ ctx: { vol: { rv: 0.18, ivs: [{ type: 'put', strike: 230, iv: 0.2, source: 'MarketData' }] } } }, 'vol_put');
+  fail({ ctx: { vol: { rv: 0.18, ivs: [] } } }, 'vol_put');
+  fail({ ctx: { vol: null } }, 'vol_premium');
   fail({ t: { expiry: '2027-03-19' } }, 'dte');
   fail({ t: { limit_price: 0.5 } }, 'credit');
   fail({ ctx: { price: 233 } }, 'otm_put');
@@ -105,4 +112,17 @@ test("live: an approved ticket fills from his fills, at their net", () => {
   assert.equal(matchFills(t, [f('put', 230, 'sell', 2.1)]), null, 'one leg only');
   assert.equal(matchFills(t, [f('put', 230, 'sell', 2.1), f('put', 225, 'buy', 0.85)]), 1.25);
   assert.equal(matchFills({ ...t, action: 'close' }, [f('put', 230, 'buy', 0.5), f('put', 225, 'sell', 0.1)]), 0.4);
+});
+
+test('realized volatility from the closes, the premium over it, and an IV read off Wealthsimple as a percentage', async () => {
+  const { realizedVol, premiumPct, asDecimal, volReading } = await import('../lib/options/vol.js');
+  const closes = Array.from({ length: 21 }, (_, i) => 100 * (i % 2 ? 1.01 : 1));
+  assert.ok(Math.abs(realizedVol(closes, 20) - 0.1633) < 0.002, String(realizedVol(closes, 20)));
+  assert.equal(realizedVol([100, 101], 20), null, 'too few days');
+  assert.equal(premiumPct(0.25, 0.2), 25);
+  assert.equal(asDecimal(23.4), 0.234); assert.equal(asDecimal(0.234), 0.234);
+  const r = await volReading('IWM', '2026-12-31', [{ type: 'put', strike: 230, stated_iv: 24 }], { now: NOW, deps: { realized: async () => 0.18, optionQuotes: async () => [] } });
+  assert.deepEqual(r.ivs[0], { type: 'put', strike: 230, iv: 0.24, source: "Vince's reading off Wealthsimple" });
+  const q = await volReading('IWM', '2026-12-31', [{ type: 'put', strike: 230, stated_iv: 24 }], { now: NOW, deps: { realized: async () => 0.18, optionQuotes: async () => [{ type: 'put', strike: 230, expiry: '2026-12-31', iv: 0.27 }] } });
+  assert.equal(q.ivs[0].iv, 0.27, 'a quote wins over a reading');
 });

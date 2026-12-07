@@ -16,7 +16,7 @@ import { usdCad } from '../lib/options/fx.js';
 import { getRules, saveRules, scan, plan, strikes, legPrice, spreads, alertFeed, alertsSeen, dataStatus, saveToken, positions, positionFields, lastSync, WIDE } from '../lib/options/desk.js';
 import { optionCash, saveSource, tagEntry, untagEntry, insurance } from '../lib/options/cash.js';
 import { tradingBook, saveBookSettings } from '../lib/options/book.js';
-import { deskView, saveDesk, decide as decideTicket, propose as proposeTicket } from '../lib/options/tickets.js';
+import { deskView, deskScreen, saveDesk, decide as decideTicket, propose as proposeTicket } from '../lib/options/tickets.js';
 
 const router = Router();
 const sym = (s) => {
@@ -74,6 +74,7 @@ router.put('/book/settings', ah(async (req, res) => { try { await saveBookSettin
 // The spread desk (Dec 6, lib/options/tickets.js): its limits, tickets and paper book. Only here (signed in, or through Andrew after
 // Jake's tap) is a ticket approved or a limit changed; Vince proposes through the action key and can't do either.
 router.get('/desk', ah(async (req, res) => res.json(await deskView())));
+router.get('/desk/screen', ah(async (req, res) => res.json(await deskScreen())));
 router.put('/desk', ah(async (req, res) => { try { await saveDesk(req.body || {}); res.json(await deskView()); } catch (e) { fail(res, e); } }));
 router.post('/tickets', ah(async (req, res) => { try { res.status(201).json(await proposeTicket(req.body || {}, { by: 'jake' })); } catch (e) { fail(res, e); } }));
 router.post('/tickets/:id/approve', ah(async (req, res) => { try { res.json(await decideTicket(req.params.id, 'approve', { by: 'jake' })); } catch (e) { fail(res, e); } }));
