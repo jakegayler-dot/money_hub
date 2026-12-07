@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { pool } from '../db.js';
 import { ah } from '../lib/asyncHandler.js';
 import { loadCredit, scoreFields, readingFields, markFields } from '../lib/credit.js';
+import { productFields, eligibilityFields, TERMS } from '../lib/lenderProducts.js';
 
 const router = Router();
 
@@ -86,6 +87,58 @@ router.delete('/marks/:id', ah(async (req, res) => {
   const { rowCount } = await pool.query('DELETE FROM credit_report_marks WHERE id = $1', [req.params.id]);
   if (!rowCount) return res.status(404).json({ error: 'not found' });
   res.status(204).end();
+}));
+
+// ---- Lender products (#368, #370; lib/lenderProducts.js) -------------------------
+const PRODUCT_COLS = ['lender', 'name', 'category', 'sort', ...TERMS, 'requires', 'for_farmers', 'source_url', 'checked_on', 'confirmed'];
+const productArgs = (f) => PRODUCT_COLS.map((k) => (k === 'requires' ? JSON.stringify(f.requires) : f[k]));
+
+router.get('/products', ah(async (req, res) => {
+  const c = await loadCredit();
+  res.json(c.lender);
+}));
+
+router.post('/products', guard(async (req, res) => {
+  const f = productFields(req.body);
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO lender_products (${PRODUCT_COLS.join(', ')}) VALUES (${PRODUCT_COLS.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING *`,
+      productArgs(f));
+    res.status(201).json(rows[0]);
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: `${f.lender} already has a product called "${f.name}": change that one instead.` });
+    throw e;
+  }
+}));
+
+router.patch('/products/:id', guard(async (req, res) => {
+  const { rows: cur } = await pool.query('SELECT * FROM lender_products WHERE id = $1', [req.params.id]);
+  if (!cur.length) return res.status(404).json({ error: 'not found' });
+  const f = productFields(req.body, cur[0]);
+  try {
+    const { rows } = await pool.query(
+      `UPDATE lender_products SET ${PRODUCT_COLS.map((k, i) => `${k} = $${i + 1}`).join(', ')} WHERE id = $${PRODUCT_COLS.length + 1} RETURNING *`,
+      [...productArgs(f), req.params.id]);
+    res.json(rows[0]);
+  } catch (e) {
+    if (e.code === '23505') return res.status(400).json({ error: `${f.lender} already has a product called "${f.name}".` });
+    throw e;
+  }
+}));
+
+router.delete('/products/:id', ah(async (req, res) => {
+  const { rowCount } = await pool.query('DELETE FROM lender_products WHERE id = $1', [req.params.id]);
+  if (!rowCount) return res.status(404).json({ error: 'not found' });
+  res.status(204).end();
+}));
+
+// His answers to what a lender asks (under 40, a business plan, statements, ID): true, false or null (not answered).
+router.put('/eligibility', guard(async (req, res) => {
+  const { rows } = await pool.query(`SELECT value FROM settings WHERE key = 'lender_eligibility'`);
+  const v = eligibilityFields(req.body, rows[0]?.value || {});
+  await pool.query(`INSERT INTO settings (key, value) VALUES ('lender_eligibility', $1)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(v)]);
+  res.json(v);
 }));
 
 // ---- A loan's term maturity (renewal or balance due) -----------------------------

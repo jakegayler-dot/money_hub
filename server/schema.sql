@@ -2039,6 +2039,72 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Lender products (Jake, Dec 7, #368 and #370, asked in Grant Ashby's chat: "I want those loans programmed into money hubs lending
+-- and credit feature"; "FCC offer a lot of loans and you've come back with 1"). lib/lenderProducts.js, the Credit & lending page's
+-- Lender products, routes /api/credit/products. Every term is text as the lender's page words it; NULL is "not stated", never a
+-- guess. requires: the conditions Money Hub can check against his own answers (lender_eligibility), e.g. under_40, business_plan.
+CREATE TABLE IF NOT EXISTS lender_products (
+  id            SERIAL PRIMARY KEY,
+  lender        TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  category      TEXT NOT NULL DEFAULT 'other',
+  sort          INTEGER NOT NULL DEFAULT 0,
+  purpose       TEXT,
+  who_qualifies TEXT,
+  max_amount    TEXT,
+  down_payment  TEXT,
+  term          TEXT,
+  repayment     TEXT,
+  rate          TEXT,
+  fees          TEXT,
+  prepayment    TEXT,
+  notes         TEXT,
+  requires      JSONB NOT NULL DEFAULT '[]',
+  for_farmers   BOOLEAN NOT NULL DEFAULT true,
+  source_url    TEXT,
+  checked_on    DATE,
+  confirmed     BOOLEAN NOT NULL DEFAULT false,   -- read on the lender's own page; false = from an older or second-hand source
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (lender, name)
+);
+
+-- FCC's products as Grant read them off fcc-fac.ca on Dec 7, 2026 (#370's list, which replaces #368's short one). Entered once.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'lender_products_seed_370') THEN
+    INSERT INTO lender_products (lender, category, sort, name, purpose, who_qualifies, max_amount, down_payment, term, repayment, rate, fees, prepayment, notes, requires, source_url, checked_on, confirmed)
+    SELECT 'FCC', v.category, v.sort, v.name, v.purpose, v.who, v.max_amount, v.down, v.term, v.repayment, v.rate, v.fees, v.prepay, v.notes, v.requires::jsonb,
+           'https://www.fcc-fac.ca/en/financing/' || v.path, DATE '2026-12-07', true
+    FROM (VALUES
+      ('operating', 1, 'FCC Credit Line', 'Operating costs', 'Pre-approved', NULL, 'None on purchases', NULL, 'Revolving; interest-only payments', 'Open variable', NULL, NULL, NULL, '[]', 'agriculture/lines-of-credit'),
+      ('operating', 2, 'Advancer Loan', 'Land, buildings, livestock, quota, personal property', NULL, NULL, NULL, NULL, 'Secured and re-advanceable; interest-only payments required, principal whenever he likes; can be converted to a term loan', 'Open variable', NULL, NULL, NULL, '[]', 'agriculture/lines-of-credit'),
+      ('operating', 3, 'Input Financing', 'Fuel, fertilizer and crop protection bought through retailers', 'Pre-approval', NULL, 'Up to 100% financed', '12 months to buy, up to 18 months to pay', NULL, NULL, NULL, 'No prepayment penalty', 'Purchases after Sep 1 are due Mar 15 the next year', '[]', 'agriculture/inputs'),
+      ('livestock', 4, 'Feeder Cattle', 'Feeder cattle', 'Through a participating partner', NULL, 'At least 10%', '1-year revolving, renewed each year', 'Due on sale or within 365 days', 'Variable', NULL, NULL, NULL, '[]', 'agriculture/livestock'),
+      ('livestock', 5, 'Breeding Livestock', 'Breeding livestock', NULL, NULL, '15% (3-year) or 20% (5-year)', '3 or 5 years', 'Annual payments in June or December', 'Variable or fixed', NULL, 'No prepayment penalty', NULL, '[]', 'agriculture/livestock'),
+      ('equipment', 6, 'Dealer equipment financing', 'New or used equipment, through the dealer', NULL, NULL, '0% under $100,000; 10% under $500,000; "competitive" over that', 'Up to 10 years', NULL, 'Variable or fixed', 'No FCC fees', 'No prepayment penalty', NULL, '[]', 'agriculture/finance-equipment'),
+      ('beginning', 7, 'Young Farmer Loan', NULL, 'Under 40', '$2,000,000 lifetime', NULL, NULL, NULL, 'Preferential variable and 5-year fixed', 'No processing fees', NULL, '18 months to buy assets', '["under_40"]', 'agriculture/young-farmers'),
+      ('beginning', 8, 'Young Entrepreneur Loan', NULL, 'Under 40, with a business plan', '$2,000,000', NULL, NULL, NULL, NULL, 'No processing fees', NULL, NULL, '["under_40","business_plan"]', 'young-entrepreneur-loan'),
+      ('beginning', 9, 'Transition Loan', 'Buying a farm from its owner', NULL, NULL, 'No buyer down payment', 'Seller paid over up to 10 years', 'The seller is paid with a payment guarantee; interest-only or accelerated', NULL, NULL, NULL, NULL, '[]', 'agriculture/transition'),
+      ('flexible', 10, 'Flexi-Loan (agricultural production)', NULL, NULL, NULL, NULL, NULL, 'Principal deferred up to 1 year, once every 5 years', NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 11, 'Start Now Pay Later', NULL, 'Starting out', NULL, NULL, NULL, 'All payments deferred up to 3 years while starting', NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 12, 'Capacity Builder', NULL, NULL, NULL, NULL, 'Pre-approved funds for up to 18 months', 'Interest-only', NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 13, 'Construction Loan', 'Construction', NULL, NULL, NULL, NULL, 'Principal deferred up to 18 months', NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 14, '1-2-3 Grow Loan', NULL, NULL, NULL, NULL, NULL, 'Interest-only up to 5 years', NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 15, 'Cash Flow Optimizer', NULL, NULL, NULL, NULL, NULL, 'Interest-only indefinitely', NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 16, 'Performer Loan', NULL, NULL, NULL, NULL, NULL, NULL, 'Reduced rate when goals are met', NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('flexible', 17, 'American Currency Loan', 'Borrowing in US dollars', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 18, 'Personal property variable rate', 'Personal property', NULL, NULL, NULL, NULL, NULL, 'Variable; can be converted', NULL, 'Prepay any time', NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 19, 'Personal property open fixed rate', 'Personal property', NULL, NULL, NULL, NULL, NULL, 'Open fixed', NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 20, 'Personal property closed fixed rate', 'Personal property', NULL, NULL, NULL, NULL, NULL, 'Closed fixed', NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 21, 'Real property variable rate', 'Real property', NULL, NULL, NULL, NULL, NULL, 'Variable; can be converted', NULL, '10% prepayment', NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 22, 'Real property variable open rate', 'Real property', NULL, NULL, NULL, NULL, NULL, 'Variable open; can be converted', NULL, 'Full prepayment', NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 23, 'Real property fixed closed rate', 'Real property', NULL, NULL, NULL, NULL, NULL, 'Fixed closed', NULL, NULL, NULL, '[]', 'agriculture/loan-product-list'),
+      ('rate', 24, 'Real property fixed rate (10% prepayment)', 'Real property', NULL, NULL, NULL, NULL, NULL, 'Fixed', NULL, '10% prepayment', NULL, '[]', 'agriculture/loan-product-list')
+    ) AS v(category, sort, name, purpose, who, max_amount, down, term, repayment, rate, fees, prepay, notes, requires, path)
+    ON CONFLICT (lender, name) DO NOTHING;
+    INSERT INTO settings (key, value) VALUES ('lender_products_seed_370', 'true') ON CONFLICT (key) DO NOTHING;
+  END IF;
+END $$;
+
 -- The spread desk (Jake, Dec 6: "a fairly well constrained trading agent for me, all it does is manage a small account selling
 -- option spreads using the system we have established"; Vince Moretti runs it, Jake places every order himself in Wealthsimple).
 -- lib/options/tickets.js. One row a ticket, kept whatever became of it (refused, declined, expired, filled): the desk's log.

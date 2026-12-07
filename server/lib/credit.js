@@ -10,6 +10,7 @@ import { todayISO, toISODate, addMonths } from './dates.js';
 import { cardBalances } from './cardLedger.js';
 import { loadBalanceSheet } from './balanceSheet.js';
 import { termDebtCoverage } from './calculations.js';
+import { loadLender } from './lenderProducts.js';
 
 export const BUREAUS = { transunion: 'TransUnion', equifax: 'Equifax' };
 export const MARK_KINDS = { late_payment: 'Late payment', collection: 'Collection', inquiry: 'Hard inquiry', other: 'Other' };
@@ -268,12 +269,15 @@ export async function loadCredit({ today = todayISO() } = {}) {
     termDebtCoverage().catch(() => null),
   ]);
   const ledger = await cardBalances(pool, cards);
-  return buildCredit({
+  const built = buildCredit({
     scores, cards, readings, statements, ledger, marks,
     cardStatements: cardStatements.filter((s) => !notHis(s.segment)),
     loans: sheet.loans, loanPayments: loanPayments.filter((p) => !notHis(p.segment)),
     lastPaymentBy: new Map(ends.map((e) => [e.loan_id, e.last])), coverage, today,
   });
+  // Lender products and where he stands for each (#368, #370).
+  built.lender = await loadLender(built.checks);
+  return built;
 }
 
 // ---- Entries --------------------------------------------------------------

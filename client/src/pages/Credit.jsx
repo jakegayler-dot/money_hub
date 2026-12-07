@@ -292,6 +292,121 @@ function Lates({ lates, reload }) {
   );
 }
 
+// ---- Lender products (#368, #370): each lender's loans with their terms as the lender words them, and where he stands ----------
+const TERM_LABELS = {
+  purpose: 'For', who_qualifies: 'Who qualifies', max_amount: 'Most', down_payment: 'Down payment', term: 'Term',
+  repayment: 'Repayment', rate: 'Rate', fees: 'Fees', prepayment: 'Prepayment', notes: 'Notes',
+};
+const FIT = { meets: ['pass', 'MEETS STATED CONDITIONS'], no: ['fail', "DOESN'T QUALIFY"], not_assessed: ['', 'NOT ASSESSED'], not_for_farmers: ['', 'NOT FOR FARMERS'] };
+const CATS = { operating: 'Operating and revolving credit', livestock: 'Livestock', equipment: 'Equipment', beginning: 'Beginning farmers and transfers', land: 'Land and buildings', flexible: 'Flexible repayment', rate: 'Rate options', other: 'Other' };
+const readOn = (d) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('en-CA', { day: 'numeric', month: 'short', year: 'numeric' }) : null);
+
+function ProductForm({ product, onDone }) {
+  const blank = { lender: 'FCC', name: '', category: 'other', ...Object.fromEntries(Object.keys(TERM_LABELS).map((k) => [k, ''])), source_url: '', checked_on: localToday(), confirmed: false, for_farmers: true, requires: [] };
+  const [f, setF] = useState(product ? { ...blank, lender: product.lender, name: product.name, category: product.category, ...Object.fromEntries(Object.entries(product.terms).map(([k, v]) => [k, v ?? ''])), source_url: product.source_url || '', checked_on: product.checked_on || '', confirmed: product.confirmed, for_farmers: product.for_farmers, requires: product.requires } : blank);
+  const [err, setErr] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  return (
+    <form className="form-panel" onSubmit={(e) => {
+      e.preventDefault(); setErr(null);
+      (product ? send('PATCH', `/api/credit/products/${product.id}`, f) : send('POST', '/api/credit/products', f)).then(onDone).catch((x) => setErr(x.message));
+    }}>
+      <div className="field"><label>Lender</label><input required value={f.lender} onChange={set('lender')} /></div>
+      <div className="field"><label>Product</label><input required value={f.name} onChange={set('name')} /></div>
+      <div className="field"><label>Kind</label><select value={f.category} onChange={set('category')}>{Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
+      {Object.entries(TERM_LABELS).map(([k, label]) => <div className="field" key={k}><label>{label}</label><input value={f[k]} onChange={set(k)} placeholder="blank = not stated" /></div>)}
+      <div className="field"><label>Source (https)</label><input value={f.source_url} onChange={set('source_url')} /></div>
+      <div className="field"><label>Read on</label><input type="date" value={f.checked_on} onChange={set('checked_on')} /></div>
+      <div className="field"><label><input type="checkbox" checked={f.confirmed} onChange={set('confirmed')} /> Confirmed on the lender's own page</label></div>
+      <div className="field"><label><input type="checkbox" checked={f.for_farmers} onChange={set('for_farmers')} /> For farmers</label></div>
+      <button type="submit">{product ? 'Save' : 'Add product'}</button>
+      <button type="button" className="small-link" onClick={() => onDone(false)}>Cancel</button>
+      {err && <p className="review-error">{err}</p>}
+    </form>
+  );
+}
+
+function Product({ p, reload }) {
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [cls, label] = FIT[p.fit.status] || FIT.not_assessed;
+  const brief = ['max_amount', 'down_payment', 'term', 'rate'].filter((k) => p.terms[k]).map((k) => `${TERM_LABELS[k]}: ${p.terms[k]}`).join(' · ');
+  return (
+    <div style={{ borderTop: '1px solid var(--border, rgba(127,127,127,.25))', padding: '10px 0' }}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
+        style={{ all: 'unset', cursor: 'pointer', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'baseline', width: '100%', minHeight: 32 }}>
+        <b>{p.name}</b><span style={faint}>{p.lender}</span><span className={`badge ${cls}`}>{label}</span>
+        {!p.confirmed && <span className="badge warn">UNCONFIRMED</span>}
+        {brief && <span style={{ ...faint, flexBasis: '100%' }}>{brief}</span>}
+      </button>
+      {open && !editing && (
+        <div style={{ marginTop: 8 }}>
+          <table>
+            <tbody>
+              {Object.entries(TERM_LABELS).map(([k, l]) => (
+                <tr key={k}><td style={{ width: 140 }}>{l}</td><td>{p.terms[k] ?? <span style={faint}>Not stated</span>}</td></tr>
+              ))}
+              <tr><td>Where you stand</td><td><b>{p.fit.label}</b>{p.fit.reasons.length > 0 && <div style={faint}>{p.fit.reasons.join('; ')}</div>}</td></tr>
+              <tr><td>Source</td><td>
+                {p.source_url ? <a href={p.source_url} target="_blank" rel="noopener noreferrer">{p.source_url.replace(/^https:\/\/(www\.)?/, '')}</a> : 'none'}
+                <div style={faint}>{p.checked_on ? `read ${readOn(p.checked_on)}` : 'date not recorded'} · {p.confirmed ? "confirmed on the lender's page" : 'unconfirmed'}</div>
+              </td></tr>
+            </tbody>
+          </table>
+          <button type="button" className="small-link" onClick={() => setEditing(true)}>Edit</button>{' '}
+          <button type="button" className="small-link" onClick={() => { if (window.confirm(`Remove ${p.lender} ${p.name}?`)) send('DELETE', `/api/credit/products/${p.id}`).then(reload); }}>Remove</button>
+        </div>
+      )}
+      {editing && <ProductForm product={p} onDone={(ok) => { setEditing(false); if (ok !== false) reload(); }} />}
+    </div>
+  );
+}
+
+function Lender({ lender, reload }) {
+  const [adding, setAdding] = useState(false);
+  const [err, setErr] = useState(null);
+  if (!lender) return null;
+  const answer = (k, v) => send('PUT', '/api/credit/eligibility', { [k]: v === '' ? null : v === 'yes' }).then(reload).catch((x) => setErr(x.message));
+  const asWord = (v) => (v === true ? 'yes' : v === false ? 'no' : '');
+  return (
+    <div className="panel">
+      <div className="panel-header">Lender products <span style={faint}>{lender.count} on file</span></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16, marginBottom: 12 }}>
+        <div>
+          <div style={faint}>What a lender judges, from Money Hub</div>
+          {lender.standing.judged.map((j) => (
+            <div key={j.label} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', marginTop: 4 }}>
+              <Badge status={j.status} /><span>{j.label}{j.value ? `: ${j.value}` : ''}</span>
+            </div>
+          ))}
+          <div style={{ ...faint, marginTop: 4 }}>{lender.standing.note}</div>
+        </div>
+        <div>
+          <div style={faint}>Your answers (not guessed; blank is not answered)</div>
+          {Object.entries(lender.questions).map(([k, q]) => (
+            <div className="field" key={k} style={{ marginTop: 4 }}>
+              <label>{q.label}</label>
+              <select value={asWord(lender.eligibility[k])} onChange={(e) => answer(k, e.target.value)}>
+                <option value="">Not answered</option><option value="yes">Yes</option><option value="no">No</option>
+              </select>
+            </div>
+          ))}
+          {err && <p className="review-error">{err}</p>}
+        </div>
+      </div>
+      {lender.groups.length === 0 && <div className="empty-state">No lender products on file.</div>}
+      {lender.groups.map((g) => (
+        <div key={g.key} style={{ marginTop: 12 }}>
+          <div style={{ fontWeight: 600 }}>{g.label}</div>
+          {g.products.map((p) => <Product key={p.id} p={p} reload={reload} />)}
+        </div>
+      ))}
+      {adding ? <ProductForm onDone={(ok) => { setAdding(false); if (ok !== false) reload(); }} />
+        : <button type="button" className="small-link" style={{ marginTop: 12 }} onClick={() => setAdding(true)}>Add a lender product</button>}
+    </div>
+  );
+}
+
 export default function Credit() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -316,6 +431,7 @@ export default function Credit() {
           <Cards cards={data.cards} reload={load} />
           <Loans loans={data.loans} reload={load} />
           <Lates lates={data.lates} reload={load} />
+          <Lender lender={data.lender} reload={load} />
         </>
       )}
     </>
