@@ -245,6 +245,32 @@ router.delete('/rewards/:id', ah(async (req, res) => {
 
 // ---- Statements (billing cycles) ----------------------------------------
 
+/**
+ * The outside-the-ledger payment a statement edit asks for, or null when the edit doesn't touch it. { amount: null, ... } clears.
+ * paid: true with no amount is the rest of the statement balance (less what the ledger already paid toward it).
+ */
+export function outsidePayment(body, current) {
+  const b = body || {};
+  const amt = b.paid_amount ?? b.outside_paid_amount;
+  const date = b.paid_date ?? b.outside_paid_date;
+  const note = b.paid_note ?? b.outside_paid_note ?? null;
+  if (b.paid === false) return { amount: null, date: null, note: null };
+  if (b.paid !== true && amt === undefined && date === undefined) return null;
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(String(date)) || Number.isNaN(Date.parse(date))) {
+    throw new Error('paid_date (YYYY-MM-DD) is required to mark a statement paid outside the ledger: it decides whether the minimum was on time.');
+  }
+  let amount;
+  if (amt != null && amt !== '') {
+    amount = Number(amt);
+    if (!(amount > 0)) throw new Error('paid_amount must be more than 0.');
+  } else {
+    const ledgerPaid = Number(current.paid_amount || 0) - Number(current.outside_paid_amount || 0);
+    amount = round2(Number(current.statement_balance) - Math.max(ledgerPaid, 0));
+    if (!(amount > 0)) throw new Error('Nothing is left to pay on this statement; give paid_amount.');
+  }
+  return { amount: round2(amount), date: String(date), note: note ? String(note).slice(0, 500) : null };
+}
+
 router.get('/:id/statements', ah(async (req, res) => {
   const { rows } = await pool.query(
     'SELECT * FROM credit_card_statements WHERE credit_card_id = $1 ORDER BY due_date DESC', [req.params.id]
@@ -303,13 +329,22 @@ router.patch('/statements/:id', ah(async (req, res) => {
       error: 'This statement is already paid — its balance and due date are locked because a transaction already moved money based on them. Unpay it first to correct those.',
     });
   }
+  // A payment made outside Money Hub's ledger (Dec 7, #369: older statements whose payment shows on the next statement, before his
+  // bank lines were loaded). { paid: true|false, paid_amount, paid_date, paid_note } (or outside_paid_*). No transaction is made
+  // and no balance moves; paid: false takes it off. A date is required: it's what decides whether the minimum was on time.
+  let outside;
+  try { outside = outsidePayment(req.body, current); } catch (e) { return res.status(400).json({ error: e.message }); }
   const { rows } = await pool.query(
     `UPDATE credit_card_statements SET
        due_date = COALESCE($1, due_date), statement_balance = COALESCE($2, statement_balance),
        minimum_payment = COALESCE($3, minimum_payment), interest_amount = COALESCE($4, interest_amount),
-       statement_date = COALESCE($5, statement_date), notes = COALESCE($6, notes)
+       statement_date = COALESCE($5, statement_date), notes = COALESCE($6, notes),
+       outside_paid_amount = CASE WHEN $8 THEN $9 ELSE outside_paid_amount END,
+       outside_paid_date = CASE WHEN $8 THEN $10::date ELSE outside_paid_date END,
+       outside_paid_note = CASE WHEN $8 THEN $11 ELSE outside_paid_note END
      WHERE id = $7 RETURNING *`,
-    [due_date, statement_balance, minimum_payment, interest_amount, statement_date, notes, req.params.id]
+    [due_date, statement_balance, minimum_payment, interest_amount, statement_date, notes, req.params.id,
+     !!outside, outside?.amount ?? null, outside?.date ?? null, outside?.note ?? null]
   );
   // A changed balance can turn partial payments into paid-in-full or back.
   const recomputed = await withTransaction((client) => recomputeCardStatement(client, rows[0].id));

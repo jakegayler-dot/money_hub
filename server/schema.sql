@@ -2006,6 +2006,13 @@ CREATE TABLE IF NOT EXISTS credit_report_marks (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- A payment known to have been made toward a statement but not in Money Hub's ledger (Dec 7, #369: Capital One statements from
+-- before his bank lines were loaded, the payment read off the next statement). Counts toward paid and the minimum, by its date;
+-- it is no transaction, so no account or card balance moves. PATCH /api/credit-cards/statements/:id { paid, paid_amount, paid_date }.
+ALTER TABLE credit_card_statements ADD COLUMN IF NOT EXISTS outside_paid_amount NUMERIC(14,2);
+ALTER TABLE credit_card_statements ADD COLUMN IF NOT EXISTS outside_paid_date DATE;
+ALTER TABLE credit_card_statements ADD COLUMN IF NOT EXISTS outside_paid_note TEXT;
+
 -- When a loan's term matures (comes up for renewal or is due in full): not the end of the amortization. Set on the credit page.
 ALTER TABLE loans ADD COLUMN IF NOT EXISTS matures_on DATE;
 

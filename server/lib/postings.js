@@ -1407,9 +1407,13 @@ export async function recomputeCardStatement(client, statementId) {
      FROM transactions WHERE credit_card_statement_id = $1 AND account_id IS NOT NULL`,
     [statementId]
   );
-  const paidAmt = round2(agg.paid);
+  // A payment recorded as made outside the ledger (#369) counts too, on its own date; it is no transaction.
+  const outside = Number(s.outside_paid_amount || 0) > 0 && s.outside_paid_date ? Number(s.outside_paid_amount) : 0;
+  const paidAmt = round2(Number(agg.paid) + outside);
   const isPaid = paidAmt > 0 && paidAmt >= Number(s.statement_balance) - 0.005;
-  const lastDate = agg.last_date ? toISODate(agg.last_date) : null;
+  const ledgerDate = agg.last_date ? toISODate(agg.last_date) : null;
+  const outsideDate = outside ? toISODate(s.outside_paid_date) : null;
+  const lastDate = [ledgerDate, outsideDate].filter(Boolean).sort().pop() || null;
   const { rows } = await client.query(
     `UPDATE credit_card_statements SET
        paid = $1, paid_amount = $2, paid_date = $3, paid_in_full = $4,

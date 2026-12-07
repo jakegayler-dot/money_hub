@@ -148,3 +148,35 @@ test('loadCredit: a statement paid after its due date is a late payment from Mon
   assert.equal(c.cards[0].utilization_pct, 97.3);
   assert.equal(c.scores.find((s) => s.bureau === 'transunion').latest.score, 633);
 });
+
+test('#369: an old statement marked paid outside the ledger is not late, and no transaction or balance moves', async () => {
+  const one = async (sql, p = []) => (await db.query(sql, p)).rows[0];
+  const card = (await one(`INSERT INTO credit_cards (name, apr_purchase, credit_limit, segment) VALUES ('Capital One 2', 29.9, 5000, 'jake') RETURNING id`)).id;
+  const today = new Date().toISOString().slice(0, 10);
+  const back = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const onTime = (await one(`INSERT INTO credit_card_statements (credit_card_id, statement_date, due_date, statement_balance, minimum_payment)
+    VALUES ($1, $2, $3, 4000, 50) RETURNING *`, [card, back(130), back(110)]));
+  const missed = (await one(`INSERT INTO credit_card_statements (credit_card_id, statement_date, due_date, statement_balance, minimum_payment)
+    VALUES ($1, $2, $3, 4100, 50) RETURNING id`, [card, back(100), back(80)])).id;
+  const lateFor = async () => (await loadCredit({ today })).lates.records.filter((r) => r.name === 'Capital One 2').map((r) => r.due_date);
+  assert.deepEqual((await lateFor()).sort(), [back(110), back(80)].sort());
+
+  // What Grant sent: PATCH { paid, paid_date, paid_amount }.
+  const { outsidePayment } = await import('../routes/credit-cards.js');
+  const { recomputeCardStatement } = await import('../lib/postings.js');
+  assert.throws(() => outsidePayment({ paid: true, paid_amount: 500 }, onTime), /paid_date/);
+  assert.equal(outsidePayment({ notes: 'x' }, onTime), null);
+  const o = outsidePayment({ paid: true, paid_date: back(111), paid_amount: '500' }, onTime);
+  assert.deepEqual(o, { amount: 500, date: back(111), note: null });
+  await db.query('UPDATE credit_card_statements SET outside_paid_amount = $1, outside_paid_date = $2 WHERE id = $3', [o.amount, o.date, onTime.id]);
+  const s = await recomputeCardStatement({ query: (t, p) => db.query(t, p) }, onTime.id);
+  assert.equal(Number(s.paid_amount), 500);
+  assert.equal(s.paid, false); // the minimum, not the whole statement
+  assert.deepEqual(await lateFor(), [back(80)]); // the one not marked is still a miss
+  assert.equal(Number((await one('SELECT COUNT(*) AS n FROM transactions WHERE credit_card_id = $1', [card])).n), 0);
+
+  // paid with no amount is the rest of the statement; paid: false takes it off.
+  assert.equal(outsidePayment({ paid: true, paid_date: back(81) }, { statement_balance: 4100, paid_amount: null }).amount, 4100);
+  assert.deepEqual(outsidePayment({ paid: false }, onTime), { amount: null, date: null, note: null });
+  void missed;
+});

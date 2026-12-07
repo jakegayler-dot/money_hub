@@ -247,9 +247,15 @@ export async function loadCredit({ today = todayISO() } = {}) {
     pool.query(
       `SELECT s.id, s.due_date, s.minimum_payment, s.statement_balance, c.name AS card, c.segment,
               (SELECT COALESCE(SUM(-t.amount), 0) FROM transactions t
-                 WHERE t.credit_card_statement_id = s.id AND t.account_id IS NOT NULL AND t.date <= s.due_date) AS paid_by_due,
-              (SELECT MIN(x.date) FROM (SELECT t.date, SUM(-t.amount) OVER (ORDER BY t.date, t.id) AS run FROM transactions t
-                 WHERE t.credit_card_statement_id = s.id AND t.account_id IS NOT NULL) x
+                 WHERE t.credit_card_statement_id = s.id AND t.account_id IS NOT NULL AND t.date <= s.due_date)
+                + CASE WHEN s.outside_paid_date <= s.due_date THEN COALESCE(s.outside_paid_amount, 0) ELSE 0 END AS paid_by_due,
+              -- A payment made outside the ledger (#369) runs with the ledger's, on its own date.
+              (SELECT MIN(x.date) FROM (SELECT p.date, SUM(p.amt) OVER (ORDER BY p.date, p.ord) AS run FROM (
+                   SELECT t.date, -t.amount AS amt, t.id AS ord FROM transactions t
+                     WHERE t.credit_card_statement_id = s.id AND t.account_id IS NOT NULL
+                   UNION ALL
+                   SELECT s.outside_paid_date, s.outside_paid_amount, 0
+                     WHERE s.outside_paid_amount > 0 AND s.outside_paid_date IS NOT NULL) p) x
                  WHERE x.run + 0.005 >= COALESCE(s.minimum_payment, 0.01)) AS minimum_met_on
        FROM credit_card_statements s JOIN credit_cards c ON c.id = s.credit_card_id
        WHERE s.due_date >= $1 AND s.due_date < $2`, [from, today]),
