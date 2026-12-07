@@ -115,6 +115,12 @@ async function seed() {
     picked: { call: { strike: 167.5, expiry: '2026-11-18', bid: 1.82, delta: 0.22 }, put: { strike: 140, expiry: '2026-12-31', ask: 6.65 }, lots: 1, income_per_day: 91, max_loss_per_lot: -1939 } }])]);
   await db.query(`INSERT INTO options_positions (symbol, shares, cost, opened_on, legs, premium_collected, status, closed_on, closed_price)
     VALUES ('NVDA', 100, 150, '2026-10-01', '[]', 640, 'closed', '2026-10-20', 158)`);
+  // Grant's scorecard kept for January (#372).
+  await db.query(`INSERT INTO credit_scorecards (month, made_on, card) VALUES ('2027-01', '2027-01-02', $1)`, [JSON.stringify({
+    month: '2027-01', covers: '2026-12', made_on: '2027-01-02', first: true,
+    scores: [{ bureau: 'transunion', name: 'TransUnion', score: 633, read_on: '2026-12-06', band: 'Fair', new_reading: true, before: null, change: null },
+      { bureau: 'equifax', name: 'Equifax', score: null, read_on: null, band: null, new_reading: false, before: null, change: null }],
+    cards: [], total: null, inquiries_12m: 0, changes: [], reasons: [], payments: [] })]);
 }
 
 before(async () => {

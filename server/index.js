@@ -215,6 +215,14 @@ app.listen(port, () => {
     .catch((e) => console.error('Spending insights failed:', e.message));
   setTimeout(insightsRead, 180000);
   setInterval(insightsRead, 6 * 60 * 60 * 1000);
+  // Grant Ashby's credit scorecard (#372, lib/creditScorecard.js): made once on the 2nd of each month (Regina's date) from
+  // January 2027, and kept; Andrew posts it in Grant's chat.
+  const scorecard = () => import('./lib/creditScorecard.js')
+    .then((m) => m.makeScorecard())
+    .then((s) => s && console.log(`Credit scorecard made for ${s.month}.`))
+    .catch((e) => console.error('Credit scorecard failed:', e.message));
+  setTimeout(scorecard, 200000);
+  setInterval(scorecard, 60 * 60 * 1000);
   // The options desk's watcher: every five minutes while the US market is open, his positions and the stocks he watches
   // against his alert levels and his drop rule (lib/options/desk.js tick, alerts.js); each new note is kept once. Off on a
   // local copy with no database.

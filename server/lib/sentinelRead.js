@@ -28,6 +28,7 @@ import { grocerySummary, priceBook, latestAdvice, FOOD_TYPES } from './groceries
 import { paystubSummary } from './paystubs.js';
 import { pointsSummary } from './points.js';
 import { loadCredit } from './credit.js';
+import { listScorecards } from './creditScorecard.js';
 
 export const APP = 'money_hub';
 export const DEFAULT_LIMIT = 50;
@@ -1166,12 +1167,21 @@ def({
 def({
   name: 'credit_standing', mode: 'js', idType: 'text', summary: true,
   description: 'SUMMARY (one row). Credit and lending worthiness (page Credit & lending): verdict good | watch | problem | unknown and each lender check (card utilization flagged at 30%, credit score, score trend, late payments on file, debt coverage, loans maturing, due dates to confirm); scores by bureau (TransUnion, Equifax) with every reading and its date; each of his cards with balance, limit, utilization, next due date (confirmed from a statement or not) and its reading history; his loans with rate and term maturity; late payments (entered from his credit report, and from Money Hub\'s own records). Every figure is entered or from Money Hub; a bureau never read has latest null. Ashley\'s cards and loans are left out (her file). Entries: POST /api/credit/scores {bureau, score, read_on, source}, /api/credit/readings {credit_card_id, read_on, balance, credit_limit, minimum_payment, due_date, due_confirmed}, /api/credit/marks {kind, bureau, creditor, on_date, days_late}; PUT /api/credit/loans/:id/matures {matures_on}.',
-  fields: ['id', 'as_of', 'verdict', 'checks', 'scores', 'cards', 'loans', 'lates', 'coverage', 'lender', 'currency'],
+  fields: ['id', 'as_of', 'verdict', 'checks', 'scores', 'cards', 'loans', 'lates', 'coverage', 'lender', 'closes', 'currency'],
   search: [], filters: [],
   load: async (q, ctx) => {
     const c = await loadCredit({ today: ctx.today });
     return [{ id: 'credit_standing', ...c, currency: CURRENCY }];
   },
+});
+
+// Grant's monthly scorecards (#372, lib/creditScorecard.js): made on the 2nd from January 2027 and kept.
+def({
+  name: 'credit_scorecards', mode: 'js', idType: 'text',
+  description: 'Grant Ashby\'s monthly credit scorecards, newest first: made on the 2nd of each month (from January 2027) for the month before. Each: month (made in), covers, made_on, scores by bureau (score, read_on, new_reading, change since the reading before), cards (balance, limit, utilization, the month before), total utilization, inquiries in 12 months, changes since last month, likely reasons (only what is on file), AAFC and tax payments in the month covered, and text (the scorecard in words). A bureau with no new reading says so; nothing is estimated. POST /api/credit/scorecards/make makes this month\'s again.',
+  fields: ['id', 'month', 'covers', 'made_on', 'first', 'previous', 'scores', 'cards', 'total', 'inquiries_12m', 'changes', 'reasons', 'payments', 'text'],
+  search: [], filters: [],
+  load: async () => (await listScorecards()).map((s) => ({ ...s, id: s.month })),
 });
 
 // ---------- net worth and the balance sheet ----------

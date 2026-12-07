@@ -407,6 +407,61 @@ function Lender({ lender, reload }) {
   );
 }
 
+// Each card's next statement close (#372): the day the balance is reported, from the statements on file. Grant warns him a few
+// days ahead when the balance would report at or over 30%.
+function Closes({ closes }) {
+  const list = (closes || []).filter((c) => c.closes_on || c.balance);
+  if (!list.length) return null;
+  return (
+    <div className="panel">
+      <div className="panel-header">Next statement closes (what the bureaus will see)</div>
+      <table>
+        <thead><tr><th>Card</th><th>Closes</th><th>Balance</th><th>30% line</th><th>To get under it</th></tr></thead>
+        <tbody>
+          {list.map((c) => (
+            <tr key={c.id}>
+              <td><b>{c.name}</b></td>
+              <td>{c.closes_on ? `${c.closes_on} (${c.days === 0 ? 'today' : `in ${c.days} day${c.days === 1 ? '' : 's'}`})` : 'No statement date on file'}
+                {c.from_statement && <div style={faint}>from the statement of {c.from_statement}</div>}</td>
+              <td>{cents(c.balance)}</td>
+              <td>{c.line != null ? cents(c.line) : '—'}</td>
+              <td>{c.line == null ? '—' : c.to_get_under > 0 ? <span className="badge warn">pay {cents(c.to_get_under)}</span> : 'Under it'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Grant's monthly scorecards (#372), kept here: made on the 2nd of each month from January 2027.
+function Scorecards() {
+  const [list, setList] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [err, setErr] = useState(null);
+  const load = () => fetch('/api/credit/scorecards').then((r) => r.json()).then((d) => setList(Array.isArray(d) ? d : [])).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  if (!list) return null;
+  return (
+    <div className="panel">
+      <div className="panel-header" style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+        <span>Monthly scorecards</span>
+        <button type="button" className="small-link" onClick={() => send('POST', '/api/credit/scorecards/make').then(load).catch((x) => setErr(x.message))}>Make this month's now</button>
+      </div>
+      {err && <p className="review-error">{err}</p>}
+      {!list.length && <div className="empty-state">Grant makes the first on January 2, 2027, then on the 2nd of every month.</div>}
+      {list.map((s) => (
+        <div key={s.month} style={{ marginTop: 8 }}>
+          <button type="button" className="small-link" onClick={() => setOpen(open === s.month ? null : s.month)}>
+            {s.month} (for {s.covers}){s.scores?.filter((x) => x.score != null).map((x) => ` · ${x.name} ${x.score}`).join('')}
+          </button>
+          {open === s.month && <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, margin: '6px 0 0' }}>{String(s.text || '').replace(/\*\*/g, '')}</pre>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Credit() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -429,8 +484,10 @@ export default function Credit() {
           <Readiness data={data} />
           <Scores scores={data.scores} reload={load} />
           <Cards cards={data.cards} reload={load} />
+          <Closes closes={data.closes} />
           <Loans loans={data.loans} reload={load} />
           <Lates lates={data.lates} reload={load} />
+          <Scorecards />
           <Lender lender={data.lender} reload={load} />
         </>
       )}

@@ -2105,6 +2105,16 @@ DO $$ BEGIN
   END IF;
 END $$;
 
+-- Grant Ashby's monthly credit scorecard (#372, Jake, Dec 7: "Yes set that up"; lib/creditScorecard.js): one a month, made on the
+-- 2nd from January 2027, kept as written (scores by bureau with their dates, cards, what changed and why, AAFC and tax payments).
+CREATE TABLE IF NOT EXISTS credit_scorecards (
+  id          SERIAL PRIMARY KEY,
+  month       TEXT NOT NULL UNIQUE,          -- YYYY-MM it was made in; it covers the month before
+  made_on     DATE NOT NULL,
+  card        JSONB NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- The spread desk (Jake, Dec 6: "a fairly well constrained trading agent for me, all it does is manage a small account selling
 -- option spreads using the system we have established"; Vince Moretti runs it, Jake places every order himself in Wealthsimple).
 -- lib/options/tickets.js. One row a ticket, kept whatever became of it (refused, declined, expired, filled): the desk's log.

@@ -4,6 +4,7 @@ import { pool } from '../db.js';
 import { ah } from '../lib/asyncHandler.js';
 import { loadCredit, scoreFields, readingFields, markFields } from '../lib/credit.js';
 import { productFields, eligibilityFields, TERMS } from '../lib/lenderProducts.js';
+import { listScorecards, makeScorecard } from '../lib/creditScorecard.js';
 
 const router = Router();
 
@@ -139,6 +140,16 @@ router.put('/eligibility', guard(async (req, res) => {
   await pool.query(`INSERT INTO settings (key, value) VALUES ('lender_eligibility', $1)
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(v)]);
   res.json(v);
+}));
+
+// ---- Grant's monthly scorecards (#372; lib/creditScorecard.js) -------------------------
+router.get('/scorecards', ah(async (req, res) => {
+  res.json(await listScorecards());
+}));
+
+// Make (or redo) this month's now: by hand, or after a reading entered late. The 2nd's run does it on its own.
+router.post('/scorecards/make', ah(async (req, res) => {
+  res.status(201).json(await makeScorecard({ force: true }));
 }));
 
 // ---- A loan's term maturity (renewal or balance due) -----------------------------

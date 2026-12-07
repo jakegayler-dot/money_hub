@@ -219,6 +219,28 @@ export function loanView(loans, lastPaymentBy, today) {
   }).sort((a, b) => b.outstanding - a.outstanding);
 }
 
+/**
+ * Each card's next statement close (#372, Jake, Dec 7: warn him a few days before each Capital One statement closes so the
+ * balance reports under 30%). The close is the day the balance is reported to the bureaus, taken from the statements in Money
+ * Hub: the latest statement's date carried forward a month at a time (from that anchor, so a 31st doesn't drift). A card with no
+ * statement date on file has none (said, not guessed). `cards` is cardView's output.
+ */
+export function closeView(cards, statements, today) {
+  return cards.filter((c) => c.status === 'active').map((c) => {
+    const dates = statements.filter((s) => s.credit_card_id === c.id && s.statement_date).map((s) => day(s.statement_date)).sort();
+    const last = dates[dates.length - 1] || null;
+    if (!last) return { id: c.id, name: c.name, closes_on: null, from_statement: null };
+    let next = last;
+    for (let k = 1; next < today && k < 240; k++) next = addMonths(last, k);
+    const limit = c.credit_limit;
+    return {
+      id: c.id, name: c.name, closes_on: next, days: daysBetween(today, next), from_statement: last,
+      balance: c.balance, credit_limit: limit, utilization_pct: c.utilization_pct, balance_from: c.balance_from, read_on: c.read_on,
+      line: limit ? round2((UTIL_FLAG / 100) * limit) : null, flagged: c.flagged, to_get_under: c.to_reach_flag,
+    };
+  });
+}
+
 export function buildCredit({ scores, cards, readings, statements, ledger, marks, cardStatements, loans, loanPayments, lastPaymentBy, coverage, today }) {
   const s = scoreView(scores);
   const c = cardView(cards, readings, statements, ledger, today);
@@ -226,7 +248,7 @@ export function buildCredit({ scores, cards, readings, statements, ledger, marks
   const lates = lateView({ marks, cardStatements, loanPayments, today });
   const r = readiness({ scores: s, cards: c, loans: l, lates, coverage });
   return {
-    as_of: today, ...r, scores: s, cards: c, loans: l, lates,
+    as_of: today, ...r, scores: s, cards: c, loans: l, lates, closes: closeView(c, statements, today),
     coverage: coverage ? {
       threshold: coverage.threshold,
       projected: coverage.projected ? { ratio: coverage.projected.ratio, passes: coverage.projected.passes } : null,
