@@ -503,7 +503,10 @@ export async function categoryEntries({ category_id, from, to }) {
 // personal spending outside of recurring or already planned bills ... this is discretionary / variable spending"): not a
 // bill or loan payment Money Hub has on its schedule, and not debt by its category either (a loan paid off by hand, tax
 // owing, mortgage, interest).
-export const DEBT_CATEGORY = /loan|mortgage|tax owing|income tax|interest|debt|line of credit/i;
+// Dec 8 (Jake: "Why is wage deductions showing up in personal spending"): the tax, CPP and EI taken off his pay are split
+// off the pay's deposit; nothing was bought, so they're never spending either.
+export const PAY_DEDUCTION = /payroll deduct|source deduct|withholding/i;
+export const DEBT_CATEGORY = /loan|mortgage|tax owing|income tax|interest|debt|line of credit|payroll deduct|source deduct|withholding/i;
 export const discretionary = (l) => !l.scheduled && !DEBT_CATEGORY.test(l.category || '');
 
 /** Household spending (not bills) in each month from `fromYm` through today's: { 'YYYY-MM': amount }. */
