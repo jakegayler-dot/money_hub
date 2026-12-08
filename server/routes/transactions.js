@@ -26,6 +26,7 @@ const resettle = async (payees) => {
 import { cardBalances } from '../lib/cardLedger.js';
 import { markTaxMove, unmarkTaxMove } from '../lib/taxMoves.js';
 import { pairTransfers } from '../lib/transferPairs.js';
+import { accountLine, valueHistory } from '../lib/accountValues.js';
 
 const router = Router();
 const r2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -35,24 +36,41 @@ const r2 = (n) => Math.round(Number(n) * 100) / 100;
 // dated after it (same-day rows in entry order). For an account that's
 // its book balance — what the bank shows once outstanding checks clear.
 // For a card it's what's owed, counted from its itemizing start date.
-async function runningBalances(db, { account_id, credit_card_id }) {
+export async function runningBalances(db, { account_id, credit_card_id }) {
   if (account_id) {
     const { rows: [a] } = await db.query('SELECT id, name, opening_balance FROM accounts WHERE id = $1', [account_id]);
     if (!a) return null;
     const { rows } = await db.query(
       `SELECT t.id, t.amount, ${CONFIRMED_SQL('t')} AS confirmed,
               SUM(t.amount) OVER (ORDER BY t.date DESC, t.id DESC ROWS UNBOUNDED PRECEDING) - t.amount AS later
-       FROM transactions t WHERE t.account_id = $1`, [account_id]);
+       FROM transactions t WHERE t.account_id = $1 ORDER BY t.date DESC, t.id DESC`, [account_id]);
     const now = Number(a.opening_balance);
     const open = rows.filter((t) => !t.confirmed);
     const unconfirmed = r2(open.reduce((s, t) => s + Number(t.amount), 0));
-    return {
-      summary: {
-        kind: 'account', name: a.name, balance_now: r2(now),
-        unconfirmed_count: open.length, unconfirmed, confirmed_balance: r2(now - unconfirmed),
-      },
-      byId: new Map(rows.map((t) => [t.id, r2(now - Number(t.later))])),
+    const summary = {
+      kind: 'account', name: a.name, balance_now: r2(now),
+      unconfirmed_count: open.length, unconfirmed, confirmed_balance: r2(now - unconfirmed),
     };
+    // An investment account with a market-value entry (#388): cash on that date + the holdings' value on that date, not cash
+    // alone with the holdings only on the entry's (newest) date. Today's balance is the same.
+    const held = await accountLine(db, account_id);
+    if (held) {
+      const { rows: dated } = await db.query('SELECT id, date FROM transactions WHERE account_id = $1', [account_id]);
+      const dateOf = new Map(dated.map((t) => [t.id, toISODate(t.date)]));
+      const cashNow = now - held.line.total;
+      let laterCash = 0;
+      const byId = new Map();
+      const estimated = new Set();
+      for (const t of rows) { // newest first
+        const h = held.line.at(dateOf.get(t.id));
+        byId.set(t.id, r2(cashNow - laterCash + h.value));
+        if (h.estimated) estimated.add(t.id);
+        if (!held.mvIds.has(t.id)) laterCash += Number(t.amount);
+      }
+      summary.holdings = { value: held.line.total, as_of: held.line.latest, cash: r2(cashNow) };
+      return { summary, byId, estimated };
+    }
+    return { summary, byId: new Map(rows.map((t) => [t.id, r2(now - Number(t.later))])) };
   }
   const { rows: [c] } = await db.query('SELECT * FROM credit_cards WHERE id = $1', [credit_card_id]);
   if (!c) return null;
@@ -82,6 +100,15 @@ router.get('/balance', ah(async (req, res) => {
   const rb = await runningBalances(pool, { account_id, credit_card_id });
   if (!rb) return res.status(404).json({ error: 'not found' });
   res.json(rb.summary);
+}));
+
+// An investment account's value at each day's end (#388): cash + holdings, and where the holdings figure came from.
+router.get('/value-history', ah(async (req, res) => {
+  const { account_id, from } = req.query;
+  if (!account_id) return res.status(400).json({ error: 'account_id is required.' });
+  const days = await valueHistory(pool, account_id, { from: /^\d{4}-\d{2}-\d{2}$/.test(String(from || '')) ? from : null });
+  if (!days) return res.status(404).json({ error: 'That account has no market-value entry, so its balance is its cash.' });
+  res.json({ account_id: Number(account_id), days });
 }));
 
 // What a payment out of the ledger could be paying: every unpaid bill, and
@@ -187,7 +214,7 @@ router.get('/', ah(async (req, res) => {
   const rb = (account_id || credit_card_id) ? await runningBalances(pool, { account_id, credit_card_id }) : null;
   res.json(rows.map((r) => ({
     ...r, date: toISODate(r.date), cleared_date: toISODate(r.cleared_date),
-    ...(rb ? { running_balance: rb.byId.get(r.id) ?? null } : {}),
+    ...(rb ? { running_balance: rb.byId.get(r.id) ?? null, ...(rb.estimated?.has(r.id) ? { running_estimated: true } : {}) } : {}),
   })));
 }));
 

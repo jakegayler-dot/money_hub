@@ -2149,3 +2149,20 @@ CREATE TABLE IF NOT EXISTS spread_tickets (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS spread_tickets_status ON spread_tickets (status, trade_day);
+
+-- An investment account's holdings value by day (#388, Jake, Dec 8: the Wealthsimple balance showed a huge false loss over time,
+-- as its one market-value entry is re-dated to its latest valuation; lib/accountValues.js). One row an account a day: source
+-- 'adjustment' is the market-value entry as it stood on its date (never rewritten for another day), 'fills' a day worked out from
+-- the trading journal (estimated when an option had no close mark that day). CAD. The running balance is cash + this.
+CREATE TABLE IF NOT EXISTS account_valuations (
+  account_id   INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  date         DATE NOT NULL,
+  market_value NUMERIC(14,2) NOT NULL,
+  estimated    BOOLEAN NOT NULL DEFAULT false,
+  source       TEXT NOT NULL CHECK (source IN ('adjustment', 'fills')),
+  detail       JSONB,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id, date)
+);
+

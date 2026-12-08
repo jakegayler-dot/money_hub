@@ -151,6 +151,25 @@ def({
   }),
 });
 
+// ---------- account_values (#388) ----------
+def({
+  name: 'account_values', mode: 'js',
+  description: 'An investment account\'s value at the end of each day (Wealthsimple): cash then + its holdings then, in CAD. holdings_from: adjustment (the market-value entry as it stood that day), fills (worked out from the trading journal; estimated = an option priced at its last fill), none. Newest first. Use for the account\'s change over a week or month, never the ledger\'s cash.',
+  fields: ['id', 'account_id', 'account', 'date', 'value', 'cash', 'holdings', 'estimated', 'holdings_from', 'currency'],
+  search: ['account'],
+  date: 'date',
+  filters: [],
+  load: async () => {
+    const { valuedAccounts, valueHistory } = await import('./accountValues.js');
+    const out = [];
+    for (const id of await valuedAccounts(pool)) {
+      const { rows: [a] } = await pool.query('SELECT name FROM accounts WHERE id = $1', [id]);
+      for (const d of ((await valueHistory(pool, id)) || []).reverse()) out.push({ id: `${id}:${d.date}`, account_id: id, account: a?.name || null, ...d, currency: CURRENCY });
+    }
+    return out;
+  },
+});
+
 // ---------- transactions ----------
 const CAT_FULL = (c, pc) => `CASE WHEN ${c}.id IS NULL THEN NULL WHEN ${pc}.id IS NULL THEN ${c}.name ELSE ${pc}.name || ' › ' || ${c}.name END`;
 def({

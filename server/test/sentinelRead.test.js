@@ -222,7 +222,8 @@ test('every collection answers in the contract shape, with only catalogued field
     assert.equal(r.body.truncated, r.body.total > r.body.count);
     // The holdings' earnings need an open position and live closes; the seed's one position is closed (optionsCash.test.js covers it).
     // The trading book needs an option leg not yet expired; the seed's are past (optionsBook.test.js covers it).
-    if (!['covered_call_earnings', 'trading_book'].includes(c.name)) assert.ok(r.body.count > 0, `${c.name} returned no rows from the seed`);
+    // An account's value by day needs a market-value entry; the seed has none (accountValues.test.js covers it).
+    if (!['covered_call_earnings', 'trading_book', 'account_values'].includes(c.name)) assert.ok(r.body.count > 0, `${c.name} returned no rows from the seed`);
     for (const row of r.body.rows) {
       for (const k of Object.keys(row)) assert.ok(c.fields.includes(k), `${c.name}.${k} not in catalog fields`);
       for (const [k, v] of Object.entries(row)) {

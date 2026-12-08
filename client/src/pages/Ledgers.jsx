@@ -820,8 +820,9 @@ export default function Ledgers() {
                     </div>
                   </td>
                   {balance && (
-                    <td className="nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {t.running_balance == null ? '—' : cents(t.running_balance)}
+                    <td className="nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}
+                      title={t.running_estimated ? 'Estimated: an option held that day is valued at the price it last filled at (no close mark for that day).' : undefined}>
+                      {t.running_balance == null ? '—' : `${t.running_estimated ? '≈ ' : ''}${cents(t.running_balance)}`}
                     </td>
                   )}
                   <td>

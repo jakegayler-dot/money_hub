@@ -223,6 +223,14 @@ app.listen(port, () => {
     .catch((e) => console.error('Credit scorecard failed:', e.message));
   setTimeout(scorecard, 200000);
   setInterval(scorecard, 60 * 60 * 1000);
+  // The investment account's value by day (#388, lib/accountValues.js): the market-value entry kept as its day's valuation every
+  // hour (the bot re-dates it), and the days before it worked out from the trading journal's fills.
+  const accountValues = () => import('./lib/accountValues.js')
+    .then(async (m) => { await m.captureAdjustments(); return process.env.DATABASE_URL ? m.fillFromFills() : null; })
+    .then((r) => r?.days && console.log(`Account values: ${r.days} day(s) worked out from the fills (${r.from} to ${r.to}).`))
+    .catch((e) => console.error('Account values failed:', e.message));
+  setTimeout(accountValues, 45000);
+  setInterval(accountValues, 60 * 60 * 1000);
   // The options desk's watcher: every five minutes while the US market is open, his positions and the stocks he watches
   // against his alert levels and his drop rule (lib/options/desk.js tick, alerts.js); each new note is kept once. Off on a
   // local copy with no database.

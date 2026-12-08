@@ -201,7 +201,7 @@ export default function LedgerGrid({ rows: sortedRows, sort, onSort, accounts, c
                     placeholder="—" aria-label="GST" onKeyDown={(e) => nav(e, r, 7)}
                     onBlur={(e) => commit(e, t, (v) => ({ patch: { gst_amount: v === '' ? null : Number(v) }, local: { gst_amount: v === '' ? null : Number(v) } }))} />
                 </td>
-                {balance && <td className="num grid-bal">{t.running_balance == null ? '—' : cents(t.running_balance)}</td>}
+                {balance && <td className="num grid-bal" title={t.running_estimated ? 'Estimated: an option held that day is valued at the price it last filled at (no close mark for that day).' : undefined}>{t.running_balance == null ? '—' : `${t.running_estimated ? '≈ ' : ''}${cents(t.running_balance)}`}</td>}
                 <td className="grid-actions">
                   {st === 'saving' ? <span className="grid-state">saving…</span>
                     : st === 'saved' ? <span className="grid-state ok">saved</span>
