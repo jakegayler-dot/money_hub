@@ -45,3 +45,12 @@ test('whose', () => {
   assert.equal(whoseKey({ is_segment_split: true, segment_jake_pct: 50, segment_ashley_pct: 50 }), 'both');
   assert.equal(whoseKey({ is_segment_split: true, segment_grain_pct: 70, segment_jake_pct: 30 }), 'mixed');
 });
+
+test("the tax, CPP and EI taken off a pay are not spending (Dec 8: \"Why is wage deductions showing up in personal spending\")", async () => {
+  const { forecastWhy } = await import('../lib/householdBudget.js');
+  const { discretionary } = await import('../lib/personal.js');
+  const l = { category: 'Payroll deductions (CPP/EI/tax)', amount: 178.18, transaction_id: 1, scheduled: false };
+  assert.match(forecastWhy(l, { payees: new Set(), keys: [] }), /not a purchase/);
+  assert.equal(discretionary(l), false);
+  assert.equal(forecastWhy({ category: 'Groceries', amount: 50, transaction_id: 2, scheduled: false }, { payees: new Set(), keys: [] }), null);
+});

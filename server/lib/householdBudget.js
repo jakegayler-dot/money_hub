@@ -20,7 +20,7 @@
 //   (farm fuel on Fuel & vehicle), except lines that only fit a household (Household & home, Health, Kids): those, and
 //   capital buys, are Other.
 import { pool, getSetting } from '../db.js';
-import { householdLines, categoryBuckets, discretionary } from './personal.js';
+import { householdLines, categoryBuckets, discretionary, PAY_DEDUCTION } from './personal.js';
 import { RENT_SQL } from './rentProjection.js';
 import { occurrences } from './estimates.js';
 import { todayISO } from './dates.js';
@@ -142,6 +142,7 @@ const EST_DAYS = 60; // an estimate covers what's paid within two months of its 
 /** Why the forecast already has this purchase, besides an estimate (pure; null: it doesn't). src from forecastSources, tx from txInfo. */
 export function forecastWhy(l, src, tx = new Map()) {
   const t = tx.get(l.transaction_id);
+  if (PAY_DEDUCTION.test(l.category || '')) return 'Taken off a pay before it reached the bank (tax, CPP, EI): not a purchase';
   if (!discretionary(l) && !(l.scheduled && invoiceBuy(l, t))) {
     return l.scheduled ? billFor(l, src, tx) : 'A loan, interest or tax payment';
   }
