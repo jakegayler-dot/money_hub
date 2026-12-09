@@ -7,7 +7,7 @@ import { toISODate, addDays } from '../lib/dates.js';
 import { CRA_GST_SQL } from '../lib/gstMatch.js';
 import { TAX_KINDS, guessTaxKind } from '../lib/taxMoves.js';
 import { taxPrograms, saveTaxProfile } from '../lib/taxPrograms.js';
-import { gstReturn, claimOf, TREATMENTS, FLAG_TEXT, TREATMENT_LABEL, cleanGstNumber } from '../lib/gstReturn.js';
+import { gstReturn, periodStartFrom, claimOf, TREATMENTS, FLAG_TEXT, TREATMENT_LABEL, cleanGstNumber } from '../lib/gstReturn.js';
 import { cleanGst } from '../lib/postings.js';
 
 const router = Router();
@@ -35,10 +35,18 @@ const findPeriod = async (start) => {
   return gstPeriods(year, frequency).find((p) => p.start === start) || null;
 };
 
+// The period a return request names (period_start, period, start, id; a date in it or "Q1 2026"), else a 400 that says how.
+const returnPeriod = async (req, res) => {
+  const start = periodStartFrom(req.query, String(await getSetting('gst_filing_frequency', 'quarterly')));
+  const r = start ? await gstReturn(start) : null;
+  if (!r) res.status(400).json({ error: 'Unknown GST period. Name it with ?period_start=YYYY-MM-DD (the period\'s first day, e.g. 2026-01-01), a date inside it, or its label (e.g. Q1 2026); GET /api/tax/gst lists the periods.' });
+  return r;
+};
+
 // One period's return (lib/gstReturn.js): the GST34 lines, every farm purchase and sale behind them, and the flags.
 router.get('/gst/return', ah(async (req, res) => {
-  const r = await gstReturn(String(req.query.period_start || ''));
-  if (!r) return res.status(400).json({ error: 'Unknown GST period.' });
+  const r = await returnPeriod(req, res);
+  if (!r) return;
   res.json({ ...r, flag_text: FLAG_TEXT, treatments: TREATMENT_LABEL, line_labels: LINE_LABELS });
 }));
 
@@ -131,8 +139,8 @@ const LINE_LABELS = [
 
 // The working papers for one period, for the accountant or the file: the lines, then every entry.
 router.get('/gst/return.csv', ah(async (req, res) => {
-  const r = await gstReturn(String(req.query.period_start || ''));
-  if (!r) return res.status(400).json({ error: 'Unknown GST period.' });
+  const r = await returnPeriod(req, res);
+  if (!r) return;
   const q = (v) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const row = (...xs) => xs.map(q).join(',');
   const out = [row('GST return', r.period.label, `${r.period.start} to ${r.period.end}`, `due ${r.period.due}`, r.business_number || '')];

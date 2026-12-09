@@ -73,6 +73,30 @@ export function periodOf(date, frequency) {
 }
 
 /**
+ * The period a request names, however it names it (Dec 9, #391: Andrew's tax agent sent period=, start= and id= and got
+ * "Unknown GST period." every time): period_start, period, start, id or from; the period's start, any date inside it,
+ * its label ("Q1 2026", "2026 Q1", "2026-Q1"), a month ("2026-03") or a year for an annual filer. Its start, or null.
+ */
+export function periodStartFrom(query, frequency) {
+  const q = query || {};
+  const raw = [q.period_start, q.period, q.start, q.id, q.from].find((v) => v != null && String(v).trim() !== '');
+  if (raw == null) return null;
+  const s = String(raw).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return periodOf(m[0], frequency)?.start || null;
+  m = s.match(/^q([1-4])[\s-]*(\d{4})$/i) || s.match(/^(\d{4})[\s-]*q([1-4])$/i);
+  if (m) {
+    const [qn, y] = /^q/i.test(s) ? [m[1], m[2]] : [m[2], m[1]];
+    return periodOf(`${y}-${String((Number(qn) - 1) * 3 + 1).padStart(2, '0')}-01`, frequency)?.start || null;
+  }
+  m = s.match(/^(\d{4})-(\d{2})$/);
+  if (m) return periodOf(`${m[1]}-${m[2]}-01`, frequency)?.start || null;
+  m = s.match(/^(\d{4})$/);
+  if (m) return periodOf(`${m[1]}-01-01`, frequency)?.start || null;
+  return null;
+}
+
+/**
  * Every farm purchase and sale between two dates (inclusive), one row per entry with its farm share, how GST applies,
  * its credit, its receipt and what's wrong. The building block of each period's return.
  */
