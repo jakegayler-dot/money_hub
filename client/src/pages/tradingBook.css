@@ -130,3 +130,4 @@
   .fb-net { padding-left: 12px; }
 }
 .fb-paper .fb-what { white-space: normal; }
+.fb-month { font-weight: 500; color: var(--tb-muted, #9aa4b2); }

@@ -51,7 +51,7 @@ export default function FarmBook() {
       <div className="tb-top">
         <div>
           <h2 className="fb-h2">Grain and cattle</h2>
-          <div className="tb-muted tb-small">The bins and the herd are long; a fixed sale contract is short against them. Moves are local cash bids{d.history?.bids_from ? ` (kept since ${day(d.history.bids_from)})` : ''} and the weekly auctions{d.history?.auctions_from ? ` (since ${day(d.history.auctions_from)})` : ''}. C$.</div>
+          <div className="tb-muted tb-small">Every elevator contract is a short in the futures month it's priced off; the unpriced grain in the bins rides the nearby month, valued at the local bid; the herd is long. Futures: ICE canola settles, CBOT oats (in C$); barley has no futures market, so it and wheat move with the local cash bids{d.history?.bids_from ? ` (kept since ${day(d.history.bids_from)})` : ''} and the weekly auctions{d.history?.auctions_from ? ` (since ${day(d.history.auctions_from)})` : ''}. C$.</div>
         </div>
         <div className="tb-top-r">
           <button className="tb-btn" onClick={() => setAdding((v) => !v)}>{adding ? 'Close' : '+ Made-up position'}</button>
@@ -93,6 +93,7 @@ export default function FarmBook() {
           );
         })}
       </div>
+      {d.futures_missing?.length > 0 && <div className="tb-small tb-muted">No futures yet for: {d.futures_missing.join('; ')}</div>}
       {d.missing?.length > 0 && <div className="tb-small tb-muted">Not read this time: {d.missing.join('; ')}</div>}
     </section>
   );
@@ -115,7 +116,7 @@ function Row({ r, onDrop }) {
     <div className={`fb-tr ${r.paper ? 'fb-paper' : ''}`}>
       <span className="fb-pos">
         <span className={`fb-badge ${badge}`}>{r.side === 'basis' ? 'BASIS' : r.side.toUpperCase()}</span>
-        <span><b>{r.commodity}</b><span className="fb-what">{r.what}{r.ends ? ` · by ${day(r.ends)}` : ''}{r.note ? ` · ${r.note}` : ''}
+        <span><b>{r.commodity}{r.contract ? <span className="fb-month" title={r.month_how || ''}> {r.contract}</span> : null}</b><span className="fb-what">{r.what}{r.ends ? ` · by ${day(r.ends)}` : ''}{r.note ? ` · ${r.note}` : ''}
           {onDrop && <> · <button className="tb-link" onClick={onDrop}>remove</button></>}</span></span>
       </span>
       <span className="fb-r tb-mono">{qty(r.qty)} <span className="tb-muted">{r.unit}</span></span>
