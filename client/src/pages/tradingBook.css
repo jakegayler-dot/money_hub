@@ -91,17 +91,42 @@
 }
 @media (prefers-reduced-motion: reduce) { .tb-page * { transition: none !important; } }
 
-/* Grain and cattle (FarmBook.jsx) */
+/* Grain and cattle positions (FarmBook.jsx) */
 .fb { display: grid; gap: 14px; margin: 26px 0 10px; padding-top: 18px; border-top: 1px solid var(--border-strong); }
 .fb-h2 { font-family: var(--font-display); font-weight: 400; font-size: 26px; margin: 0; }
-.fb-name { font-size: 19px; font-weight: 600; }
-.fb-row-main { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(4, minmax(90px, 1fr)); gap: 10px; align-items: start; }
-.fb-made { border-top-style: dashed; }
-.fb-made b { color: var(--gold-bright); }
-.fb-held { fill: none; stroke: var(--text); stroke-width: 2; opacity: 0.75; stroke-linejoin: round; }
-.fb-sw-held { background: var(--text); opacity: 0.75; }
+.fb-table { padding: 4px 0; }
+.fb-tr { display: grid; grid-template-columns: minmax(260px, 2.4fr) 1fr 0.9fr 0.9fr 0.6fr 0.6fr 0.8fr 1fr 1fr 96px; gap: 10px; align-items: center; padding: 9px 16px; border-top: 1px solid var(--border); font-size: 13.5px; }
+.fb-tr:hover { background: var(--panel-raised); }
+.fb-th { border-top: 0; font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.05em; padding-top: 8px; padding-bottom: 8px; }
+.fb-th:hover { background: none; }
+.fb-r { text-align: right; }
+.fb-group { display: block; width: 100%; text-align: left; padding: 12px 16px 6px; font-size: 12px; font-weight: 600; color: var(--gold-bright); text-transform: uppercase; letter-spacing: 0.06em; border-top: 1px solid var(--border-strong); background: none; border-left: 0; border-right: 0; border-bottom: 0; }
+.fb-fold { cursor: pointer; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text-muted); padding-bottom: 12px; }
+.fb-fold:hover { color: var(--text); }
+.fb-pos { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.fb-pos > span:last-child { min-width: 0; }
+.fb-what { display: block; font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-badge { flex: none; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; padding: 3px 7px; border-radius: 5px; min-width: 50px; text-align: center; }
+.fb-b-long { background: rgba(62, 207, 142, 0.14); color: var(--positive); }
+.fb-b-short { background: rgba(229, 72, 77, 0.15); color: #ff8a8d; }
+.fb-b-basis { background: rgba(201, 162, 39, 0.15); color: var(--gold-bright); }
+.fb-b-paper { background: transparent; color: var(--text-muted); border: 1px dashed var(--border-strong); }
+.fb-paper { opacity: 0.9; }
+.fb-sub { display: block; font-size: 11px; color: var(--text-faint); }
+.fb-pnl { font-weight: 600; }
+.fb-net { padding: 5px 16px 10px 76px; font-size: 12px; color: var(--text-muted); }
+.fb-spark { width: 84px; height: 24px; display: block; }
+.fb-spark path { fill: none; stroke-width: 1.6; stroke-linejoin: round; }
+.fb-spark-up { stroke: var(--positive); }
+.fb-spark-dn { stroke: var(--negative); }
 .fb-form { display: grid; gap: 10px; }
 .fb-form select { min-width: 150px; }
-@media (max-width: 760px) {
-  .fb-row-main { grid-template-columns: 1fr 1fr; }
+.fb-add { align-self: end; }
+@media (max-width: 900px) {
+  .fb-tr { grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; padding: 9px 12px; }
+  .fb-th { display: none; }
+  .fb-hide { display: none; }
+  .fb-tr > span:nth-child(3) { display: none; }
+  .fb-net { padding-left: 12px; }
 }
+.fb-paper .fb-what { white-space: normal; }

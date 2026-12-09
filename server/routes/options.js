@@ -70,6 +70,17 @@ router.delete('/cash/:id', ah(async (req, res) => res.json(await untagEntry(req.
 
 // The trading book (Nov 24): every open and staged position sorted into its structures, priced, against his caps and rules.
 router.get('/book', ah(async (req, res) => res.json(await tradingBook())));
+// His grain and cattle as positions (Dec 9, Jake: "a trading app viewer, where it lists my positions ... and how the markets have
+// shifted since then"). Andrew works them out: it keeps the price history (Quarter Section's bids, the cattle manager's weekly
+// auction lines) this needs; Money Hub only shows them.
+router.get('/farm', ah(async (req, res) => {
+  const url = (process.env.SENTINEL_URL || '').replace(/\/+$/, ''); const key = process.env.SENTINEL_API_KEY;
+  if (!url || !key) return res.status(503).json({ error: "Andrew isn't connected (SENTINEL_URL and SENTINEL_API_KEY), so the farm's positions can't be read." });
+  const r = await fetch(`${url}/v1/farm-positions${req.query.fresh === '1' ? '?fresh=1' : ''}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(60000) }).catch(() => null);
+  const body = r ? await r.json().catch(() => null) : null;
+  if (!r || !r.ok || !body) return res.status(502).json({ error: `Andrew didn't answer${r ? ` (${r.status})` : ''}.` });
+  res.json(body);
+}));
 router.put('/book/settings', ah(async (req, res) => { try { await saveBookSettings(req.body || {}); res.json(await tradingBook()); } catch (e) { fail(res, e); } }));
 // The spread desk (Dec 6, lib/options/tickets.js): its limits, tickets and paper book. Only here (signed in, or through Andrew after
 // Jake's tap) is a ticket approved or a limit changed; Vince proposes through the action key and can't do either.
