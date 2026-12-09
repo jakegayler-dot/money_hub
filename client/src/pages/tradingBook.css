@@ -90,3 +90,18 @@
   .tb-h1 { font-size: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .tb-page * { transition: none !important; } }
+
+/* Grain and cattle (FarmBook.jsx) */
+.fb { display: grid; gap: 14px; margin: 26px 0 10px; padding-top: 18px; border-top: 1px solid var(--border-strong); }
+.fb-h2 { font-family: var(--font-display); font-weight: 400; font-size: 26px; margin: 0; }
+.fb-name { font-size: 19px; font-weight: 600; }
+.fb-row-main { display: grid; grid-template-columns: minmax(200px, 1.6fr) repeat(4, minmax(90px, 1fr)); gap: 10px; align-items: start; }
+.fb-made { border-top-style: dashed; }
+.fb-made b { color: var(--gold-bright); }
+.fb-held { fill: none; stroke: var(--text); stroke-width: 2; opacity: 0.75; stroke-linejoin: round; }
+.fb-sw-held { background: var(--text); opacity: 0.75; }
+.fb-form { display: grid; gap: 10px; }
+.fb-form select { min-width: 150px; }
+@media (max-width: 760px) {
+  .fb-row-main { grid-template-columns: 1fr 1fr; }
+}

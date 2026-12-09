@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { send, usd, pctS, day, when } from './ccFormat.js';
 import './tradingBook.css';
+import FarmBook from './FarmBook.jsx';
 
 const RATE = 0.04; // as the server prices (strategy.js)
 const DAY = 86400e3;
@@ -99,6 +100,7 @@ export default function TradingBook() {
 
       <Caps caps={caps} settings={b.settings} staged={staged} />
       {showSet && <Settings b={b} onSaved={(d) => setB(d)} />}
+      <FarmBook />
       <SpreadDesk />
     </div>
   );
