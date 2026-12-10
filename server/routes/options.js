@@ -16,6 +16,7 @@ import { usdCad } from '../lib/options/fx.js';
 import { getRules, saveRules, scan, plan, strikes, legPrice, spreads, alertFeed, alertsSeen, dataStatus, saveToken, positions, positionFields, lastSync, WIDE } from '../lib/options/desk.js';
 import { optionCash, saveSource, tagEntry, untagEntry, insurance } from '../lib/options/cash.js';
 import { tradingBook, saveBookSettings } from '../lib/options/book.js';
+import { wealthsimpleLedger } from '../lib/options/wsLedger.js';
 import { deskView, deskScreen, saveDesk, decide as decideTicket, propose as proposeTicket } from '../lib/options/tickets.js';
 
 const router = Router();
@@ -70,6 +71,8 @@ router.delete('/cash/:id', ah(async (req, res) => res.json(await untagEntry(req.
 
 // The trading book (Nov 24): every open and staged position sorted into its structures, priced, against his caps and rules.
 router.get('/book', ah(async (req, res) => res.json(await tradingBook())));
+// The Wealthsimple account as a plain ledger (Dec 9, #398): x, then each day's realized P&L and money moved in or out.
+router.get('/ledger', ah(async (req, res) => res.json(await wealthsimpleLedger())));
 // His grain and cattle as positions (Dec 9, Jake: "a trading app viewer, where it lists my positions ... and how the markets have
 // shifted since then"). Andrew works them out: it keeps the price history (Quarter Section's bids, the cattle manager's weekly
 // auction lines) this needs; Money Hub only shows them.

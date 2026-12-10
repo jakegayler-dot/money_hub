@@ -4,6 +4,12 @@
 .tb-h1 { font-family: var(--font-display); font-weight: 400; font-size: 34px; margin: 0; }
 .tb-h2 { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
 .tb-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+/* The Wealthsimple ledger (#398): start, each day that moved, the value after. */
+.tb-ledger { width: 100%; border-collapse: collapse; margin: 10px 0 6px; font-size: 13px; }
+.tb-ledger th { text-align: left; font-weight: 500; color: var(--text-muted); font-size: 12px; padding: 4px 6px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.1)); }
+.tb-ledger td { padding: 4px 6px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.06)); }
+.tb-ledger th:not(:first-child), .tb-ledger td:not(:first-child) { text-align: right; }
+.tb-ledger td[colspan] { text-align: left; }
 .tb-top-r { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .tb-muted { color: var(--text-muted); }
 .tb-small { font-size: 12.5px; }

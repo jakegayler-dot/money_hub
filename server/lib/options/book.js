@@ -39,7 +39,10 @@ export async function saveBookSettings(c = {}) {
     if (!(v >= lo && v <= hi)) throw Object.assign(new Error(`${k} is ${lo} to ${hi}`), { status: 422 });
     s[k] = v;
   };
-  n('account_usd', 100, 1e8); if (c.account_usd != null) s.account_set_at = new Date().toISOString(); n('total_pct', 1, 100); n('position_pct', 0.5, 100); n('underlying_pct', 0.5, 100); n('sector_pct', 0.5, 100);
+  // The size is the Wealthsimple ledger's starting value (wsLedger.js), so its date moves only when the size itself changes: saving
+  // the sectors with the same size isn't a new start.
+  const sizeWas = s.account_usd;
+  n('account_usd', 100, 1e8); if (c.account_usd != null && Number(c.account_usd) !== Number(sizeWas)) s.account_set_at = new Date().toISOString(); n('total_pct', 1, 100); n('position_pct', 0.5, 100); n('underlying_pct', 0.5, 100); n('sector_pct', 0.5, 100);
   n('profit_take_pct', 5, 100); n('stop_multiple', 1, 10); n('near_pct', 0.1, 10);
   if (c.sectors && typeof c.sectors === 'object') {
     for (const [k, v] of Object.entries(c.sectors)) {

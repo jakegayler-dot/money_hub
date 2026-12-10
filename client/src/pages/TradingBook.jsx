@@ -4,7 +4,7 @@
 // date slider and a move-everything slider, and the P&L is worked here, live, by Black-Scholes at each leg's implied volatility
 // (50% when none is known, said). Money in US$, as the account is. Nothing here trades: staged positions are his plans.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { send, usd, pctS, day, when } from './ccFormat.js';
+import { send, usd, plain, pctS, day, when } from './ccFormat.js';
 import './tradingBook.css';
 import FarmBook from './FarmBook.jsx';
 
@@ -80,6 +80,8 @@ export default function TradingBook() {
         <Stat k="Most it can lose" v={usd(worst)} sub={`uses ${caps.caps.total ? Math.round((caps.total / caps.caps.total) * 100) : 0}% of your cap (${b.settings.total_pct}% of the account, ${usd(caps.caps.total)})`} />
       </div>
 
+      <WsLedger />
+
       <div className="tb-card tb-sim">
         <div className="tb-sim-row">
           <span className="tb-lab">Move everything</span>
@@ -103,6 +105,46 @@ export default function TradingBook() {
       <FarmBook />
       <SpreadDesk />
     </div>
+  );
+}
+
+// The Wealthsimple account as a plain ledger (Dec 9, #398: "please dont estimate my wealthsimple account value change, it should be
+// updated using a simple x +/- days realized gains method"): the starting value, then each day's closed trades and money moved in or
+// out, and the value after; days with nothing carry over and are folded into one line. No model.
+const START_WORD = { broker: "Wealthsimple's own value at the close", set: 'the account size you set (Settings)', money_hub: "Money Hub's Wealthsimple account when the ledger began" };
+function WsLedger() {
+  const [l, setL] = useState(null);
+  const [err, setErr] = useState(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => { send('GET', '/api/options/ledger').then(setL).catch((e) => setErr(e.message)); }, []);
+  if (err) return <section className="tb-card tb-err">Wealthsimple ledger: {err}</section>;
+  if (!l) return null;
+  if (!l.start) return <section className="tb-card"><div className="tb-h2">Wealthsimple account</div><div className="tb-small tb-muted">{l.note}</div></section>;
+  const moved = l.days.filter((d) => d.change !== 0);
+  const rows = all ? moved : moved.slice(-8);
+  return (
+    <section className="tb-card">
+      <div className="tb-top">
+        <div>
+          <div className="tb-h2">Wealthsimple account</div>
+          <div className="tb-small tb-muted">The starting value, plus the trades closed each day, plus money moved in or out. Open positions aren't marked: nothing here is estimated.</div>
+        </div>
+        <div className="tb-und-pnl">
+          <div className="tb-stat-v tb-mono">{usd(l.value)}</div>
+          <div className="tb-small tb-muted">Today <b className={`tb-mono ${sgn(l.change.d)}`}>{money(l.change.d)}</b> · 7 days <b className={`tb-mono ${sgn(l.change.w)}`}>{money(l.change.w)}</b> · 30 days <b className={`tb-mono ${sgn(l.change.m)}`}>{money(l.change.m)}</b></div>
+        </div>
+      </div>
+      <table className="tb-ledger">
+        <thead><tr><th>Day</th><th>Closed trades</th><th>Moved in / out</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>{day(l.start.date)}</td><td colSpan="2" className="tb-muted">Start: {START_WORD[l.start.source] || l.start.label}</td><td className="tb-mono">{usd(l.start.value)}</td></tr>
+          {!all && moved.length > rows.length && <tr><td colSpan="4"><button className="tb-link" onClick={() => setAll(true)}>{moved.length - rows.length} earlier days with trades</button></td></tr>}
+          {rows.map((d) => <tr key={d.date}><td>{day(d.date)}</td><td className={`tb-mono ${sgn(d.realized)}`}>{d.realized ? money(d.realized) : '—'}</td><td className={`tb-mono ${sgn(d.flows)}`}>{d.flows ? money(d.flows) : '—'}</td><td className="tb-mono">{usd(d.value)}</td></tr>)}
+          {!moved.length && <tr><td colSpan="4" className="tb-muted">No trades closed since; the value carries over.</td></tr>}
+        </tbody>
+      </table>
+      <div className="tb-small tb-muted">US${l.usd_cad ? ` · about C${plain(l.value * l.usd_cad)} at ${l.usd_cad.toFixed(4)}` : ''}{l.start.flows_uncounted ? ' · money moved in or out isn\'t counted: no exchange rate' : ''}. A new starting value comes in when the trading bot sends Wealthsimple's value at a close, or when you change the account size in Settings.</div>
+    </section>
   );
 }
 

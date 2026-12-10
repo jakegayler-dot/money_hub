@@ -1410,6 +1410,23 @@ def({
   },
 });
 
+// The Wealthsimple account as a plain ledger (Dec 9, #398: "please dont estimate my wealthsimple account value change, it should be
+// updated using a simple x +/- days realized gains method"; lib/options/wsLedger.js).
+def({
+  name: 'wealthsimple_ledger', mode: 'js', idType: 'text', summary: true,
+  description: "SUMMARY. Jake's Wealthsimple account as a plain ledger, newest day first (id = the New York date): the starting value x (start_date, start_value, start_source: broker = Wealthsimple's own value at a close, set = the size he set on the Trading book, money_hub = Money Hub's Wealthsimple account when the ledger began), then each day's realized P&L from closed trades (realized), money moved in or out (flows), change and the value after it. A day with no closed trades carries the value over. No model, no marks of open positions. US$; usd_cad is the Bank of Canada rate. change_d, change_w, change_m: today, the last 7 and 30 days.",
+  fields: ['id', 'date', 'realized', 'flows', 'change', 'value', 'start_date', 'start_value', 'start_source', 'start_label', 'usd_cad', 'change_d', 'change_w', 'change_m'],
+  search: [], date: 'date', filters: [],
+  load: async () => {
+    const { wealthsimpleLedger } = await import('./options/wsLedger.js');
+    const l = await wealthsimpleLedger();
+    if (!l.start) return [];
+    const s = { start_date: l.start.date, start_value: l.start.value, start_source: l.start.source, start_label: l.start.label, usd_cad: l.usd_cad,
+      change_d: l.change.d, change_w: l.change.w, change_m: l.change.m };
+    return [...l.days].reverse().map((d) => ({ id: d.date, ...d, ...s }));
+  },
+});
+
 def({
   name: 'covered_call_earnings', mode: 'js', idType: 'text', summary: true,
   description: "SUMMARY. What Jake's covered-call holdings earned in each of the last five completed US sessions, newest first (id = the session date): the shares' move (the shares he holds now, from the day each position was opened, times that day's change in the close), the call and put premium in his Money Hub entries dated that day, the total, by stock. US$; usd_cad is the Bank of Canada rate for CAD.",
