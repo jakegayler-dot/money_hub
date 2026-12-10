@@ -204,6 +204,15 @@ router.post('/goals/:id/study', ah(async (req, res) => {
 }));
 
 // The household budget, read and set by Sentinel (Nov 1: "editable by me or sentinel").
+// The agents' books (Dec 10, Jake: "these need to be tracked by mike in moneyhubs agent salaries"): Andrew sends the whole picture
+// every hour it changes (its agentBank.js); kept as sent, shown on the Agent salaries page, read collection agent_salaries.
+router.post('/agent-salaries', ah(async (req, res) => {
+  const b = req.body || {};
+  if (!Array.isArray(b.agents)) return res.status(422).json({ error: 'agents: a list' });
+  await pool.query(`INSERT INTO settings (key, value) VALUES ('agent_salaries', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify({ ...b, received_at: new Date().toISOString() })]);
+  res.json({ ok: true, agents: b.agents.length });
+}));
+
 router.get('/budget', ah(async (req, res) => {
   res.json(await budgetView({ month: req.query.month, who: ['both', 'jake', 'ashley'].includes(req.query.who) ? req.query.who : 'both' }));
 }));

@@ -224,7 +224,7 @@ test('every collection answers in the contract shape, with only catalogued field
     // The trading book needs an option leg not yet expired; the seed's are past (optionsBook.test.js covers it).
     // An account's value by day needs a market-value entry; the seed has none (accountValues.test.js covers it).
     // The Wealthsimple ledger needs a starting value (a close, a size he set, or a Wealthsimple account and a rate; wsLedger.test.js).
-    if (!['covered_call_earnings', 'trading_book', 'account_values', 'wealthsimple_ledger'].includes(c.name)) assert.ok(r.body.count > 0, `${c.name} returned no rows from the seed`);
+    if (!['covered_call_earnings', 'trading_book', 'account_values', 'wealthsimple_ledger', 'agent_salaries'].includes(c.name)) assert.ok(r.body.count > 0, `${c.name} returned no rows from the seed`);
     for (const row of r.body.rows) {
       for (const k of Object.keys(row)) assert.ok(c.fields.includes(k), `${c.name}.${k} not in catalog fields`);
       for (const [k, v] of Object.entries(row)) {

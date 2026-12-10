@@ -151,6 +151,38 @@ def({
   }),
 });
 
+// ---------- lender_products (Dec 10: Grant's book for the agents' loans, mirrored in Andrew's agentBank.js) ----------
+def({
+  name: 'lender_products', mode: 'js',
+  description: "The loan products on Credit & lending (Grant Ashby's loan portal): lender, name, category and the lender's own terms in words (purpose, who qualifies, max amount, down payment, term, repayment, rate, fees, prepayment), what each requires, and whether it is open to farmers.",
+  fields: ['id', 'lender', 'name', 'category', 'purpose', 'who_qualifies', 'max_amount', 'down_payment', 'term', 'repayment', 'rate', 'fees', 'prepayment', 'notes', 'requires', 'for_farmers', 'source_url', 'checked_on'],
+  search: ['lender', 'name', 'purpose', 'notes'],
+  filters: [],
+  load: async () => {
+    const { rows } = await pool.query('SELECT * FROM lender_products ORDER BY lender, name').catch(() => ({ rows: [] }));
+    return rows.map((p) => ({ id: p.id, lender: p.lender, name: p.name, category: p.category, purpose: text(p.purpose), who_qualifies: text(p.who_qualifies),
+      max_amount: text(p.max_amount), down_payment: text(p.down_payment), term: text(p.term), repayment: text(p.repayment), rate: text(p.rate), fees: text(p.fees),
+      prepayment: text(p.prepayment), notes: text(p.notes), requires: p.requires || [], for_farmers: p.for_farmers !== false, source_url: p.source_url || null,
+      checked_on: day(p.checked_on) }));
+  },
+});
+
+// ---------- agent_salaries (Dec 10: the agents' books as Andrew last sent them; Mike keeps them) ----------
+def({
+  name: 'agent_salaries', mode: 'js',
+  description: "The agents' money, one row an agent, as Andrew last sent it (the Agent salaries page): monthly allowance, spending balance, savings in the three accounts (cash, Treasury ETF, Vince's spread fund), loans from Grant's book with balance and payment, assets in their charge, net worth, this month's compute bill so far (CAD).",
+  fields: ['id', 'name', 'title', 'monthly', 'spending', 'cash', 'treasury', 'spread', 'savings', 'owed', 'net_worth', 'compute_month_cad', 'loans', 'assets', 'as_of'],
+  search: ['id', 'name', 'title'],
+  filters: [],
+  load: async () => {
+    const { rows } = await pool.query("SELECT value FROM settings WHERE key = 'agent_salaries'").catch(() => ({ rows: [] }));
+    const v = rows[0]?.value || {};
+    return (v.agents || []).map((a) => ({ id: a.id, name: a.name, title: a.title, monthly: money(a.monthly), spending: money(a.spending), cash: money(a.savings?.cash),
+      treasury: money(a.savings?.treasury), spread: money(a.savings?.spread), savings: money(a.savings?.total), owed: money(a.owed), net_worth: money(a.net_worth),
+      compute_month_cad: money(a.compute_month_cad), loans: a.loans || [], assets: a.assets || [], as_of: v.at || null }));
+  },
+});
+
 // ---------- account_values (#388) ----------
 def({
   name: 'account_values', mode: 'js',

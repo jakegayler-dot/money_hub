@@ -94,6 +94,12 @@ router.delete('/marks/:id', ah(async (req, res) => {
 const PRODUCT_COLS = ['lender', 'name', 'category', 'sort', ...TERMS, 'requires', 'for_farmers', 'source_url', 'checked_on', 'confirmed'];
 const productArgs = (f) => PRODUCT_COLS.map((k) => (k === 'requires' ? JSON.stringify(f.requires) : f[k]));
 
+// The agents' salaries, savings and loans as Andrew last sent them (Mike's page, Dec 10).
+router.get('/agent-salaries', ah(async (req, res) => {
+  const { rows } = await pool.query("SELECT value FROM settings WHERE key = 'agent_salaries'");
+  res.json(rows[0]?.value || { agents: [] });
+}));
+
 router.get('/products', ah(async (req, res) => {
   const c = await loadCredit();
   res.json(c.lender);
