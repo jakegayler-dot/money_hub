@@ -243,30 +243,17 @@ export function isFlow(t) {
   return !!t.is_transfer;
 }
 
-/** Shares held at cost, day by day (pure). fills: stock fills [{ trade_date, symbol, side, quantity, price, fees }]; cad: Set of
- *  symbols priced in CAD; fx: Map(date → CAD a US$), fxNow the fallback. Average cost: a sale takes its shares off at their
- *  average cost. Returns Map(date → CAD). */
-export function costByDay(fills, dates, { cad = new Set(), fx = new Map(), fxNow = null } = {}) {
-  const sorted = fills.filter((f) => f.kind === 'stock').map((f) => ({ ...f, trade_date: toISODate(f.trade_date) }))
-    .sort((a, b) => (a.trade_date < b.trade_date ? -1 : a.trade_date > b.trade_date ? 1 : 0));
+/** Shares held at cost, day by day (pure), from the trading journal's matched stock trades: a trade counts from its open_date
+ *  until its close_date (the sale's cash is in the ledger that day). trades: [{ symbol, kind, quantity, entry, fees, open_date,
+ *  close_date|null }]; usd: Set of symbols bought in US$; fx: Map(date → CAD a US$), fxNow the fallback. Returns Map(date → CAD). */
+export function costByDay(trades, dates, { usd = new Set(), fx = new Map(), fxNow = null } = {}) {
   const fxDates = [...fx.keys()].sort();
   const rate = (d) => onOrBefore(fxDates, fx, d)?.value ?? fxNow ?? 1;
-  const held = new Map(); // symbol → { qty, cost (CAD) }
+  const lots = trades.filter((t) => t.kind === 'stock' && t.open_date && Number(t.quantity) && t.direction !== 'short')
+    .map((t) => ({ from: toISODate(t.open_date), to: t.close_date ? toISODate(t.close_date) : null,
+      cad: (Number(t.quantity) * Number(t.entry) + Number(t.fees || 0)) * (usd.has(t.symbol) ? rate(toISODate(t.open_date)) : 1) }));
   const out = new Map();
-  let i = 0;
-  for (const d of dates) {
-    for (; i < sorted.length && sorted[i].trade_date <= d; i += 1) {
-      const f = sorted[i];
-      const toCad = cad.has(f.symbol) ? 1 : rate(f.trade_date);
-      const h = held.get(f.symbol) || { qty: 0, cost: 0 };
-      const q = Number(f.quantity);
-      if (f.side === 'buy') { h.qty += q; h.cost += (q * Number(f.price) + Number(f.fees || 0)) * toCad; }
-      else if (h.qty > 1e-9) { const take = Math.min(q, h.qty); h.cost -= (h.cost / h.qty) * take; h.qty -= take; }
-      if (h.qty < 1e-9) { h.qty = 0; h.cost = 0; }
-      held.set(f.symbol, h);
-    }
-    out.set(d, r2([...held.values()].reduce((a, h) => a + h.cost, 0)));
-  }
+  for (const d of dates) out.set(d, r2(lots.filter((l) => l.from <= d && (!l.to || d < l.to)).reduce((a, l) => a + l.cad, 0)));
   return out;
 }
 
@@ -298,18 +285,21 @@ export async function realizedHistory(db, accountId, { today = toISODate(new Dat
   if (!txs.length) return [];
   // accounts.opening_balance is the account's balance NOW (each entry moves it); the market-value entry comes off it.
   const mvTotal = (await mvEntries(db, accountId)).reduce((x, e) => x + e.amount, 0);
-  const { rows: fills } = /wealthsimple/i.test(a.name || '')
-    ? await db.query("SELECT trade_date, symbol, kind, side, quantity, price, fees FROM trade_fills WHERE kind = 'stock' ORDER BY filled_at, id").catch(() => ({ rows: [] }))
-    : { rows: [] };
-  const cad = new Set(fills.map((f) => f.symbol).filter((s) => txs.some((t) => new RegExp(`\b${s.replace(/[^A-Z0-9.]/gi, '')}\b`).test(t.description || '') && /C\$/.test(t.description || ''))));
+  // Shares from the trading journal's matched trades (raw fills mislabel some option contracts as shares). A symbol is in US$ when
+  // its ledger lines say so (US$ or the BoC rate); CAD-listed ones (HDIV, T, HYLD, ZMMK) are booked in dollars with no FX.
+  const trades = /wealthsimple/i.test(a.name || '')
+    ? await import('./trading.js').then((m) => m.journal()).then((j) => [...(j.open || []), ...(j.closed || [])].filter((t) => t.kind === 'stock')).catch(() => [])
+    : [];
+  const word = (sym) => new RegExp(`(^|[^A-Z0-9])${String(sym).replace(/[^A-Z0-9]/gi, '')}([^A-Z0-9]|$)`);
+  const usd = new Set(trades.map((t) => t.symbol).filter((sym) => txs.some((t) => word(sym).test(t.description || '') && /US\$|FXUSDCAD/.test(t.description || ''))));
   const start = toISODate(txs[0].date);
   const dates = [];
   for (let d = start; d <= today; d = nextDay(d)) dates.push(d);
   let fx = new Map(); let fxNow = null;
-  if (fills.some((f) => !cad.has(f.symbol))) {
+  if (usd.size) {
     try { fx = await fxRange(start, today, { fetchImpl }); } catch { /* the latest rate */ }
     fxNow = (await import('./options/fx.js').then((m) => m.usdCad({ fetchImpl })).catch(() => null))?.rate ?? null;
   }
-  const cost = costByDay(fills, dates, { cad, fx, fxNow });
+  const cost = costByDay(trades, dates, { usd, fx, fxNow });
   return realizedLine(txs, { cashNow: Number(a.opening_balance) - mvTotal, costAt: (d) => cost.get(d) || 0, to: today });
 }
