@@ -223,3 +223,93 @@ export async function fillFromFills(db = pool, { fetchImpl = fetch, history = nu
   }
   return { account_id: accountId, days: n, from: start, to: dates.at(-1) };
 }
+
+// ---------- Realized (Jake, Dec 10: "It keeps trying to estimate the unrealized gains of the positions! ... just stick to realized
+// performance. So take the balance from option credits and deduct any losses or gain etc, working backwards. Don't show historical
+// corrections in balance as a gain or loss. I want it to show how the account is actually evolving") ----------
+// The account on a realized basis, day by day: the ledger's cash on that day (every credit taken in, every debit and close paid,
+// fees, distributions; never the market-value entry) + the shares held that day AT WHAT THEY COST. Open options carry no value:
+// a credit counts the day it's taken, a loss the day it's paid to close. Dated by each entry's own date, so a trade booked late
+// lands on its day and never shows as today's gain. Money moved in or out (a deposit, a withdrawal, a balance correction) is a
+// flow, not performance: the reader takes the flows off the change between two days.
+
+/** A ledger entry that is money moved in or out, not performance. Pure. */
+export function isFlow(t) {
+  const cat = String(t.category || '');
+  const text = `${t.description || ''} ${cat}`;
+  if (/market value adj/i.test(text)) return false;
+  if (/correction|reconcil|balance adjust|opening balance|starting balance/i.test(text)) return true;
+  if (/investment buy\/sell|distribution|dividend|interest|fee/i.test(cat)) return false;
+  return !!t.is_transfer;
+}
+
+/** Shares held at cost, day by day (pure). fills: stock fills [{ trade_date, symbol, side, quantity, price, fees }]; cad: Set of
+ *  symbols priced in CAD; fx: Map(date → CAD a US$), fxNow the fallback. Average cost: a sale takes its shares off at their
+ *  average cost. Returns Map(date → CAD). */
+export function costByDay(fills, dates, { cad = new Set(), fx = new Map(), fxNow = null } = {}) {
+  const sorted = fills.filter((f) => f.kind === 'stock').map((f) => ({ ...f, trade_date: toISODate(f.trade_date) }))
+    .sort((a, b) => (a.trade_date < b.trade_date ? -1 : a.trade_date > b.trade_date ? 1 : 0));
+  const fxDates = [...fx.keys()].sort();
+  const rate = (d) => onOrBefore(fxDates, fx, d)?.value ?? fxNow ?? 1;
+  const held = new Map(); // symbol → { qty, cost (CAD) }
+  const out = new Map();
+  let i = 0;
+  for (const d of dates) {
+    for (; i < sorted.length && sorted[i].trade_date <= d; i += 1) {
+      const f = sorted[i];
+      const toCad = cad.has(f.symbol) ? 1 : rate(f.trade_date);
+      const h = held.get(f.symbol) || { qty: 0, cost: 0 };
+      const q = Number(f.quantity);
+      if (f.side === 'buy') { h.qty += q; h.cost += (q * Number(f.price) + Number(f.fees || 0)) * toCad; }
+      else if (h.qty > 1e-9) { const take = Math.min(q, h.qty); h.cost -= (h.cost / h.qty) * take; h.qty -= take; }
+      if (h.qty < 1e-9) { h.qty = 0; h.cost = 0; }
+      held.set(f.symbol, h);
+    }
+    out.set(d, r2([...held.values()].reduce((a, h) => a + h.cost, 0)));
+  }
+  return out;
+}
+
+/** The account's realized line (pure over its entries), worked BACKWARDS from today's cash: cashNow = the account's balance less the
+ *  market-value entry; a day's cash = cashNow less every entry after it. [{ date, realized, cash, cost, flow }] from the first entry
+ *  to `to`. */
+export function realizedLine(txs, { cashNow = 0, costAt = () => 0, to }) {
+  const rows = txs.map((t) => ({ ...t, date: toISODate(t.date), amount: Number(t.amount) })).sort((a, b) => (a.date < b.date ? -1 : 1));
+  if (!rows.length) return [];
+  let cash = Number(cashNow) - rows.reduce((a, t) => a + t.amount, 0); // before the first entry
+  const out = [];
+  let j = 0;
+  for (let d = rows[0].date; d <= to; d = nextDay(d)) {
+    let flow = 0;
+    for (; j < rows.length && rows[j].date <= d; j += 1) { cash += rows[j].amount; if (isFlow(rows[j])) flow += rows[j].amount; }
+    const cost = costAt(d);
+    out.push({ date: d, realized: r2(cash + cost), cash: r2(cash), cost, flow: r2(flow) });
+  }
+  return out;
+}
+
+/** The realized line for an account from Money Hub's own records. */
+export async function realizedHistory(db, accountId, { today = toISODate(new Date()), fetchImpl = fetch } = {}) {
+  const { rows: [a] } = await db.query('SELECT opening_balance, name FROM accounts WHERE id = $1', [accountId]);
+  if (!a) return [];
+  const { rows: txs } = await db.query(
+    `SELECT t.id, t.date, t.amount, t.description, t.is_transfer, c.name AS category FROM transactions t
+     LEFT JOIN expense_categories c ON c.id = t.category_id WHERE t.account_id = $1 AND NOT ${MV_SQL()} ORDER BY t.date, t.id`, [accountId]);
+  if (!txs.length) return [];
+  // accounts.opening_balance is the account's balance NOW (each entry moves it); the market-value entry comes off it.
+  const mvTotal = (await mvEntries(db, accountId)).reduce((x, e) => x + e.amount, 0);
+  const { rows: fills } = /wealthsimple/i.test(a.name || '')
+    ? await db.query("SELECT trade_date, symbol, kind, side, quantity, price, fees FROM trade_fills WHERE kind = 'stock' ORDER BY filled_at, id").catch(() => ({ rows: [] }))
+    : { rows: [] };
+  const cad = new Set(fills.map((f) => f.symbol).filter((s) => txs.some((t) => new RegExp(`\b${s.replace(/[^A-Z0-9.]/gi, '')}\b`).test(t.description || '') && /C\$/.test(t.description || ''))));
+  const start = toISODate(txs[0].date);
+  const dates = [];
+  for (let d = start; d <= today; d = nextDay(d)) dates.push(d);
+  let fx = new Map(); let fxNow = null;
+  if (fills.some((f) => !cad.has(f.symbol))) {
+    try { fx = await fxRange(start, today, { fetchImpl }); } catch { /* the latest rate */ }
+    fxNow = (await import('./options/fx.js').then((m) => m.usdCad({ fetchImpl })).catch(() => null))?.rate ?? null;
+  }
+  const cost = costByDay(fills, dates, { cad, fx, fxNow });
+  return realizedLine(txs, { cashNow: Number(a.opening_balance) - mvTotal, costAt: (d) => cost.get(d) || 0, to: today });
+}

@@ -187,16 +187,20 @@ def({
 def({
   name: 'account_values', mode: 'js',
   description: 'An investment account\'s value at the end of each day (Wealthsimple): cash then + its holdings then, in CAD. holdings_from: adjustment (the market-value entry as it stood that day), fills (worked out from the trading journal; estimated = an option priced at its last fill), none. Newest first. Use for the account\'s change over a week or month, never the ledger\'s cash.',
-  fields: ['id', 'account_id', 'account', 'date', 'value', 'cash', 'holdings', 'estimated', 'holdings_from', 'currency'],
+  fields: ['id', 'account_id', 'account', 'date', 'value', 'cash', 'holdings', 'estimated', 'holdings_from', 'realized', 'realized_cash', 'shares_at_cost', 'flow', 'currency'],
   search: ['account'],
   date: 'date',
   filters: [],
   load: async () => {
-    const { valuedAccounts, valueHistory } = await import('./accountValues.js');
+    const { valuedAccounts, valueHistory, realizedHistory } = await import('./accountValues.js');
     const out = [];
     for (const id of await valuedAccounts(pool)) {
       const { rows: [a] } = await pool.query('SELECT name FROM accounts WHERE id = $1', [id]);
-      for (const d of ((await valueHistory(pool, id)) || []).reverse()) out.push({ id: `${id}:${d.date}`, account_id: id, account: a?.name || null, ...d, currency: CURRENCY });
+      const byDay = new Map(((await valueHistory(pool, id)) || []).map((d) => [d.date, d]));
+      // Realized (Dec 10): cash + shares at cost, worked back from today; flow = money moved in or out that day (not performance).
+      const real = await realizedHistory(pool, id).catch(() => []);
+      for (const r of real) byDay.set(r.date, { ...(byDay.get(r.date) || { date: r.date, value: null }), realized: r.realized, realized_cash: r.cash, shares_at_cost: r.cost, flow: r.flow });
+      for (const d of [...byDay.values()].sort((x, y) => (x.date < y.date ? 1 : -1))) out.push({ id: `${id}:${d.date}`, account_id: id, account: a?.name || null, ...d, currency: CURRENCY });
     }
     return out;
   },
