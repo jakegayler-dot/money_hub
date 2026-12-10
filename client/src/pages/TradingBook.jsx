@@ -4,7 +4,11 @@
 // date slider and a move-everything slider, and the P&L is worked here, live, by Black-Scholes at each leg's implied volatility
 // (50% when none is known, said). Money in US$, as the account is. Nothing here trades: staged positions are his plans.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { send, usd, plain, pctS, day, when } from './ccFormat.js';
+import { send, usd, cad, getFx, pctS, day, when } from './ccFormat.js';
+import { shown } from '../currency.js';
+// #411 (Dec 10): money figures (credits, max loss, caps, P&L, the account) follow the header's USD/CAD toggle (cad()); share
+// prices, strikes and breakevens stay US$ (usd()), the market's own quote.
+const inCad = () => shown() === 'CAD' && !!getFx();
 import './tradingBook.css';
 import FarmBook from './FarmBook.jsx';
 
@@ -25,7 +29,7 @@ const closeOf = (expiry, half) => { const noon = Date.parse(`${expiry}T12:00:00Z
 const pnlAt = (st, S, at, half) => st.net + st.legs.reduce((t, l) => t + (l.side === 'long' ? 1 : -1) * bs(l.type, S, l.strike, Math.max(0, closeOf(l.expiry, half) - at) / (365 * DAY), l.iv || 0.5) * l.contracts * 100, 0);
 const held = (st, S) => st.net + st.legs.reduce((t, l) => t + (l.side === 'long' ? 1 : -1) * Math.max(0, l.type === 'call' ? S - l.strike : l.strike - S) * l.contracts * 100, 0);
 const sgn = (n) => (n > 0.5 ? 'tb-pos' : n < -0.5 ? 'tb-neg' : '');
-const money = (n) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0.5 ? '+' : ''}${usd(n)}`);
+const money = (n) => (n == null || !Number.isFinite(n) ? '—' : `${n > 0.5 ? '+' : ''}${cad(n)}`); // a US$ amount, in the toggle's currency (#411)
 
 export default function TradingBook() {
   const [b, setB] = useState(null);
@@ -65,7 +69,7 @@ export default function TradingBook() {
       <div className="tb-top">
         <div>
           <h1 className="tb-h1">Trading book</h1>
-          <div className="tb-muted tb-small">Prices {when(b.as_of)} · account {usd(b.settings.account_usd)} · US$ throughout{anyAssumed ? ' · option values at an assumed 50% volatility where no quote' : ''}</div>
+          <div className="tb-muted tb-small">Prices {when(b.as_of)} · account {cad(b.settings.account_usd)} · {inCad() ? `money in C$ at today's ${getFx().toFixed(4)}; share and option prices US$` : 'US$ throughout'}{anyAssumed ? ' · option values at an assumed 50% volatility where no quote' : ''}</div>
         </div>
         <div className="tb-top-r">
           <label className="tb-check"><input type="checkbox" checked={staged} onChange={(e) => setStaged(e.target.checked)} /> Include staged ({b.totals.staged})</label>
@@ -77,7 +81,7 @@ export default function TradingBook() {
         <Stat k="P&L now" v={money(nowTot)} cls={sgn(nowTot)} sub="what closing everything would bring, by model" />
         <Stat k="P&L simulated" v={money(simTot)} cls={sgn(simTot)} sub={`${all ? `everything ${pctS(all)}` : 'at the sliders'}${ahead ? `, ${day(new Date(at).toISOString().slice(0, 10))}` : ', today'}`} />
         <Stat k="Time decay" v={money(theta)} cls={sgn(theta)} sub="a day, at today's prices" />
-        <Stat k="Most it can lose" v={usd(worst)} sub={`uses ${caps.caps.total ? Math.round((caps.total / caps.caps.total) * 100) : 0}% of your cap (${b.settings.total_pct}% of the account, ${usd(caps.caps.total)})`} />
+        <Stat k="Most it can lose" v={cad(worst)} sub={`uses ${caps.caps.total ? Math.round((caps.total / caps.caps.total) * 100) : 0}% of your cap (${b.settings.total_pct}% of the account, ${cad(caps.caps.total)})`} />
       </div>
 
       <WsLedger />
@@ -130,20 +134,20 @@ function WsLedger() {
           <div className="tb-small tb-muted">The starting value, plus the trades closed each day, plus money moved in or out. Open positions aren't marked: nothing here is estimated.</div>
         </div>
         <div className="tb-und-pnl">
-          <div className="tb-stat-v tb-mono">{usd(l.value)}</div>
+          <div className="tb-stat-v tb-mono">{cad(l.value)}</div>
           <div className="tb-small tb-muted">Today <b className={`tb-mono ${sgn(l.change.d)}`}>{money(l.change.d)}</b> · 7 days <b className={`tb-mono ${sgn(l.change.w)}`}>{money(l.change.w)}</b> · 30 days <b className={`tb-mono ${sgn(l.change.m)}`}>{money(l.change.m)}</b></div>
         </div>
       </div>
       <table className="tb-ledger">
         <thead><tr><th>Day</th><th>Closed trades</th><th>Moved in / out</th><th>Value</th></tr></thead>
         <tbody>
-          <tr><td>{day(l.start.date)}</td><td colSpan="2" className="tb-muted">Start: {START_WORD[l.start.source] || l.start.label}</td><td className="tb-mono">{usd(l.start.value)}</td></tr>
+          <tr><td>{day(l.start.date)}</td><td colSpan="2" className="tb-muted">Start: {START_WORD[l.start.source] || l.start.label}</td><td className="tb-mono">{cad(l.start.value)}</td></tr>
           {!all && moved.length > rows.length && <tr><td colSpan="4"><button className="tb-link" onClick={() => setAll(true)}>{moved.length - rows.length} earlier days with trades</button></td></tr>}
-          {rows.map((d) => <tr key={d.date}><td>{day(d.date)}</td><td className={`tb-mono ${sgn(d.realized)}`}>{d.realized ? money(d.realized) : '—'}</td><td className={`tb-mono ${sgn(d.flows)}`}>{d.flows ? money(d.flows) : '—'}</td><td className="tb-mono">{usd(d.value)}</td></tr>)}
+          {rows.map((d) => <tr key={d.date}><td>{day(d.date)}</td><td className={`tb-mono ${sgn(d.realized)}`}>{d.realized ? money(d.realized) : '—'}</td><td className={`tb-mono ${sgn(d.flows)}`}>{d.flows ? money(d.flows) : '—'}</td><td className="tb-mono">{cad(d.value)}</td></tr>)}
           {!moved.length && <tr><td colSpan="4" className="tb-muted">No trades closed since; the value carries over.</td></tr>}
         </tbody>
       </table>
-      <div className="tb-small tb-muted">US${l.usd_cad ? ` · about C${plain(l.value * l.usd_cad)} at ${l.usd_cad.toFixed(4)}` : ''}{l.start.flows_uncounted ? ' · money moved in or out isn\'t counted: no exchange rate' : ''}. A new starting value comes in when the trading bot sends Wealthsimple's value at a close, or when you change the account size in Settings.</div>
+      <div className="tb-small tb-muted">{inCad() ? `Kept in US$; shown in C$ at today's ${getFx().toFixed(4)}, history included (not each day's own rate)` : 'US$'}{l.start.flows_uncounted ? ' · money moved in or out isn\'t counted: no exchange rate' : ''}. A new starting value comes in when the trading bot sends Wealthsimple's value at a close, or when you change the account size in Settings.</div>
     </section>
   );
 }
@@ -206,7 +210,7 @@ function Payoff({ g, sp, at, now, half, lo, hi, onPick }) {
     <div className="tb-chart">
       <div className="tb-legend"><span><i className="tb-sw tb-sw-at" />{at > now + 3600e3 ? `On ${day(new Date(at).toISOString().slice(0, 10))}` : 'Today'}</span><span><i className="tb-sw tb-sw-exp" />At expiry</span><span><i className="tb-sw tb-sw-k" />Sold strikes</span></div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${g.symbol} profit and loss by price`} onClick={pick}>
-        {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? 'tb-zero' : 'tb-grid'} /><text x={L - 6} y={y(t) + 4} textAnchor="end" className="tb-ax">{t < 0 ? '−' : ''}${Math.abs(Math.round(t)).toLocaleString('en-US')}</text></g>)}
+        {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className={t === 0 ? 'tb-zero' : 'tb-grid'} /><text x={L - 6} y={y(t) + 4} textAnchor="end" className="tb-ax">{cad(t)}</text></g>)}
         {shorts.map((k, i) => <g key={k}><line x1={x(k)} x2={x(k)} y1={T} y2={H - B} className="tb-kline" /><text x={x(k)} y={labelY[i] ? T + 10 : H - 8} textAnchor="middle" className="tb-ax">{k}</text></g>)}
         <path d={path(exp)} className="tb-exp" />
         <path d={path(atLine)} className="tb-at" />
@@ -230,9 +234,9 @@ function StructureRow({ s, price, sp, at, now, half }) {
         <div className="tb-row-name"><b>{s.label}</b>{s.contracts > 1 ? ` ×${s.contracts}` : ''} {s.staged && <span className="tb-chip tb-chip-staged">Staged</span>}
           <div className="tb-small tb-muted">{s.legs.map((l) => `${l.side === 'long' ? '+' : '−'}${l.strike}${l.type === 'put' ? 'P' : 'C'}`).join(' / ')} · {day(s.expiry)} ({dte < 1 ? `${Math.round(dte * 24)} h` : `${dte.toFixed(1)} d`})</div>
         </div>
-        <Fig k={s.credit ? 'Credit' : 'Debit'} v={usd(s.credit || s.debit)} />
-        <Fig k="Max loss" v={s.max_loss == null ? 'No limit' : usd(s.max_loss)} cls={s.max_loss == null ? 'tb-neg' : ''} />
-        <Fig k="Max gain" v={s.max_gain == null ? 'No limit' : usd(s.max_gain)} />
+        <Fig k={s.credit ? 'Credit' : 'Debit'} v={cad(s.credit || s.debit)} />
+        <Fig k="Max loss" v={s.max_loss == null ? 'No limit' : cad(s.max_loss)} cls={s.max_loss == null ? 'tb-neg' : ''} />
+        <Fig k="Max gain" v={s.max_gain == null ? 'No limit' : cad(s.max_gain)} />
         <Fig k="Now" v={money(pNow)} cls={sgn(pNow)} />
         <Fig k="Simulated" v={money(pSim)} cls={sgn(pSim)} />
         <Fig k="To sold strikes" v={s.short_strikes.length && price ? s.short_strikes.map((k) => `${k.strike}${k.type === 'put' ? 'P' : 'C'} ${pctS(((price - k.strike) / k.strike) * 100)}`).join(', ') : '—'} />
@@ -247,19 +251,19 @@ const Fig = ({ k, v, cls = '' }) => <div className="tb-fig"><div className="tb-f
 function Caps({ caps, settings, staged }) {
   const bar = (label, used, limit) => {
     const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
-    return <div className="tb-cap" key={label}><div className="tb-cap-k"><span>{label}</span><span className="tb-mono">{usd(used)} / {usd(limit)}</span></div>
+    return <div className="tb-cap" key={label}><div className="tb-cap-k"><span>{label}</span><span className="tb-mono">{cad(used)} / {cad(limit)}</span></div>
       <div className="tb-bar"><div className={`tb-bar-in${used > limit ? ' tb-over' : pct > 80 ? ' tb-near' : ''}`} style={{ width: `${pct}%` }} /></div></div>;
   };
   return (
     <section className="tb-card">
       <div className="tb-h2">Against your caps {staged ? '(with staged)' : '(open only)'}</div>
-      <div className="tb-small tb-muted">Max loss, on an account of {usd(caps.account_usd)}: the book {settings.total_pct}%, one position {settings.position_pct}% ({usd(caps.caps.position)}), one underlying {settings.underlying_pct}%, one sector {settings.sector_pct}%.</div>
+      <div className="tb-small tb-muted">Max loss, on an account of {cad(caps.account_usd)}: the book {settings.total_pct}%, one position {settings.position_pct}% ({cad(caps.caps.position)}), one underlying {settings.underlying_pct}%, one sector {settings.sector_pct}%.</div>
       <div className="tb-caps">
         {bar('The whole book', caps.total, caps.caps.total)}
         {caps.by_underlying.map((u) => bar(u.symbol, u.used, caps.caps.underlying))}
         {caps.by_sector.map((u) => bar(`${u.sector} (sector)`, u.used, caps.caps.sector))}
       </div>
-      {caps.breaches.length > 0 ? <div className="tb-checks">{caps.breaches.map((x, i) => <span key={i} className="tb-check-chip tb-bad">Over the {x.cap} cap: {x.what}{x.used != null ? ` ${usd(x.used)} of ${usd(x.limit)}` : ''}</span>)}</div>
+      {caps.breaches.length > 0 ? <div className="tb-checks">{caps.breaches.map((x, i) => <span key={i} className="tb-check-chip tb-bad">Over the {x.cap} cap: {x.what}{x.used != null ? ` ${cad(x.used)} of ${cad(x.limit)}` : ''}</span>)}</div>
         : <div className="tb-small tb-pos">Inside every cap.</div>}
     </section>
   );
@@ -327,7 +331,7 @@ function SpreadDesk() {
         <label className="tb-check"><input type="checkbox" checked={!!f.on} onChange={(e) => setF({ ...f, on: e.target.checked })} /> Desk on</label>
         <label className="tb-check"><input type="radio" checked={f.mode === 'paper'} onChange={() => setF({ ...f, mode: 'paper' })} /> Paper</label>
         <label className="tb-check"><input type="radio" checked={f.mode === 'live'} disabled={v.missing.length > 0} onChange={() => setF({ ...f, mode: 'live' })} /> Live</label>
-        <span className="tb-small tb-muted">Today {day(v.today)} · realized today {usd(v.realized_today)} · this week {usd(v.realized_week)}</span>
+        <span className="tb-small tb-muted">Today {day(v.today)} · realized today {cad(v.realized_today)} · this week {cad(v.realized_week)}</span>
       </div>
       {Object.keys(v.realized_vol || {}).length > 0 && <div className="tb-small tb-muted" style={{ marginBottom: 8 }}>Realized volatility ({v.desk.rv_days || 20} days): {Object.entries(v.realized_vol).map(([k, x]) => `${k} ${x == null ? '—' : `${(x * 100).toFixed(1)}%`}`).join(' · ')}. A spread opens only where the sold strike's implied volatility is above this by at least your premium.</div>}
       {v.missing.length > 0 && <div className="tb-small tb-err" style={{ marginBottom: 8 }}>Nothing opens until these are set: {v.missing.map((m) => m.what).join('; ')}.</div>}
@@ -343,7 +347,7 @@ function SpreadDesk() {
       {v.approved.length > 0 && <><div className="tb-h2" style={{ marginTop: 16 }}>Approved, to place in Wealthsimple</div>{v.approved.map((t) => <Ticket key={t.id} t={t} />)}
         <div className="tb-small tb-muted">Each fills here when its fills come in from Wealthsimple.</div></>}
 
-      <div className="tb-h2" style={{ marginTop: 16 }}>Paper book · realized {usd(v.paper.realized)}</div>
+      <div className="tb-h2" style={{ marginTop: 16 }}>Paper book · realized {cad(v.paper.realized)}</div>
       {v.paper.open.length ? v.paper.open.map((t) => <Ticket key={t.id} t={t} />) : <div className="tb-small tb-muted">No paper positions open.</div>}
       {v.paper.closed.length > 0 && <div className="tb-small" style={{ marginTop: 6 }}>{v.paper.closed.map((t) => <div key={t.id}>{t.symbol} {t.kind?.replace(/_/g, ' ')} {t.expiry}: <b className={sgn(t.realized)}>{money(t.realized)}</b>{t.closed_on ? ` · closed ${day(t.closed_on)}` : ''}</div>)}</div>}
 

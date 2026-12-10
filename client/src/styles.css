@@ -139,6 +139,25 @@ body {
    then scrolls inside its panel instead of widening the whole page. */
 main { padding: 24px 28px 56px; max-width: 1560px; min-width: 0; }
 
+/* ---------- USD/CAD toggle (#411) ---------- */
+.ccy-bar { display: flex; justify-content: flex-end; margin: -8px 0 8px; }
+.ccy { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-faint); white-space: nowrap; }
+.ccy-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 999px; overflow: hidden; }
+.ccy-btn { background: transparent; border: 0; color: var(--text-muted); font: 600 11.5px var(--font-mono); letter-spacing: 0.04em; padding: 4px 10px; cursor: pointer; }
+.ccy-btn:hover { color: var(--text); }
+.ccy-btn.on { background: var(--gold-soft); color: var(--gold-bright); }
+.ccy-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.ccy-rate { font-family: var(--font-mono); font-feature-settings: 'tnum'; }
+.ccy-desk { margin-left: auto; }
+.ccy-desk + .dk-exit { margin-left: 0; }
+.ccy-desk .ccy-btn.on { background: rgba(143, 179, 201, 0.14); color: var(--dk-pick, var(--text)); }
+.dk-ccy-note { max-width: 1240px; margin: 10px auto 0; padding: 0 28px; font-size: 12px; color: var(--text-faint); }
+@media (max-width: 760px) {
+  .ccy-desk .ccy-rate { display: none; }
+  .dk-ccy-note { padding: 0 16px; }
+  .ccy-bar { margin: 0 0 8px; }
+}
+
 /* ---------- Page header ---------- */
 
 .page-header {

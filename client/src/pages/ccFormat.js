@@ -1,15 +1,24 @@
 // The options desk's shared helpers (pages/CoveredCalls.jsx, CoveredLive.jsx).
+import { amt, fxRate, shown } from '../currency.js';
 export const send = (method, url, body) => fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
   .then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d; });
 export const fmt = (pre, n, d) => (n == null || !Number.isFinite(Number(n)) ? '—'
   : `${Number(n) < 0 ? '−' : ''}${pre}${Math.abs(Number(n)).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 // Money in CAD (Nov 17: "I want to see outputs in cad"): the desk's figures are the market's US dollars, turned into CAD at the
-// Bank of Canada's daily rate (set by the page). Share prices, strikes and per-share premiums stay US$, as the broker shows them.
-let FX = null;
-export const setFx = (rate) => { FX = rate || null; };
-export const getFx = () => FX;
+// Bank of Canada's daily rate. Share prices, strikes and per-share premiums stay US$, as the broker shows them.
+// Dec 10 (#411): the header's USD/CAD toggle decides, at the app's one rate (currency.js): cad() is a US$ money figure shown
+// in the chosen currency (C$ or US$), cadAmt() a CAD one; usd() is a market quote and never converts.
+let pageFx = null; // a rate a page brought, used only until the app's own has loaded
+export const setFx = (rate) => { pageFx = rate || null; };
+export const getFx = () => fxRate() || pageFx;
 export const usd = (n, d = 0) => fmt('US$', n, d);
-export const cad = (n, d = 0) => (n == null || !Number.isFinite(Number(n)) ? '—' : FX ? fmt('$', Number(n) * FX, d) : fmt('US$', n, d));
+export const cad = (n, d = 0) => {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  if (fxRate() || !pageFx || shown() === 'USD') return amt(n, 'USD', { d });
+  return fmt('C$', Number(n) * pageFx, d);
+};
+/** A CAD money figure (his entries in CAD, the farm book), in the chosen currency. */
+export const cadAmt = (n, d = 0) => amt(n, 'CAD', { d });
 export const plain = (n, d = 0) => fmt('$', n, d);
 export const pctS = (n, d = 1) => (n == null || !Number.isFinite(Number(n)) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(d)}%`);
 export const short = (iso) => (iso ? new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC' }) : '—');

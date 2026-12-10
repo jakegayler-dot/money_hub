@@ -31,6 +31,8 @@ import Financials from './pages/Financials.jsx';
 import Quicken from './pages/Quicken.jsx';
 import Advisor from './pages/Advisor.jsx';
 import Desk from './desk/Desk.jsx';
+import CurrencyToggle, { useCurrency } from './components/CurrencyToggle.jsx';
+import { loadFx } from './currency.js';
 
 export default function App() {
   // The owner toggle and the three headline numbers live on the Dashboard
@@ -48,15 +50,27 @@ export default function App() {
     window.addEventListener('auth-required', out);
     return () => window.removeEventListener('auth-required', out);
   }, []);
+  // The USD/CAD toggle (#411): the rate and his saved choice before the pages draw (3 s at most), so figures don't jump.
+  const [fxReady, setFxReady] = useState(false);
+  useEffect(() => {
+    if (auth !== 'in') return undefined;
+    const t = setTimeout(() => setFxReady(true), 3000);
+    loadFx().catch(() => {}).finally(() => { clearTimeout(t); setFxReady(true); });
+    return () => clearTimeout(t);
+  }, [auth]);
+  // A switch redraws every page in the chosen currency (the pages read it as they draw).
+  const ccy = useCurrency();
 
   if (auth === 'checking') return null;
   if (auth === 'out') return <SignIn onSignedIn={() => setAuth('in')} />;
+  if (!fxReady) return null;
   // The desk (Dec 3): all trading, in its own screens, off Money Hub's menu.
-  if (pathname === '/desk' || pathname.startsWith('/desk/')) return <Desk />;
+  if (pathname === '/desk' || pathname.startsWith('/desk/')) return <Desk key={ccy} />;
   return (
     <div className="app-shell">
       <Sidebar canSignOut={required} />
-      <main>
+      <main key={ccy}>
+        <div className="ccy-bar"><CurrencyToggle /></div>
         {/* The owner views and earnings now sit inside the dashboard (Oct 30) */}
         <Routes>
           <Route path="/" element={<Dashboard />} />

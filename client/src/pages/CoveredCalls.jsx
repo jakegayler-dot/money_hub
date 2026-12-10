@@ -9,7 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { localToday } from '../format.js';
 import './coveredCalls.css';
 import MarketClock from './MarketClock.jsx';
-import { send, usd, cad, plain, pctS, short, day, asOf, sign, signed, nyToday, setFx, getFx, pricesWords } from './ccFormat.js';
+import { send, usd, cad, cadAmt, pctS, short, day, asOf, sign, signed, nyToday, setFx, getFx, pricesWords } from './ccFormat.js';
 import { Num, Spark, PriceChart, PayoffChart, StrikeMap, Greeks, LegLadder, PutStructure, Signals, AlertCenter, DataBar, Tape, IncomeChart, SpreadBuilder } from './CoveredLive.jsx';
 
 // The payoff chart (CoveredLive.jsx): at the nearest expiry, and today by model.
@@ -179,7 +179,7 @@ function Watchlist({ scan, err, selected, onPick, rules, saveRules }) {
         {scan && (hidden > 0 || all) && <button type="button" className="small-link" onClick={() => setAll(!all)}>{all ? 'only mine, the priced and the movers' : `show all ${sorted.length}`}</button>}
         {scan && <span className="cc-faint">
           Tap a stock to price its options and work out a trade{o?.has_token ? ` (about ${scan.data.plan_cost} of today’s option prices${o.remaining != null ? `; ${o.remaining} left` : ''})` : ''} ·
-          {' '}{scan.priced_count} of {scan.stock_count} priced · a stock counts with options at least every {rules.expiry_every_days} days{rules.min_carry > 0 ? ` and a difference of ${plain(rules.min_carry)}` : ''} ·
+          {' '}{scan.priced_count} of {scan.stock_count} priced · a stock counts with options at least every {rules.expiry_every_days} days{rules.min_carry > 0 ? ` and a difference of ${cadAmt(rules.min_carry)}` : ''} ·
           {' '}prices live, {asOf(scan.as_of)}</span>}
       </div>
     </div>
@@ -457,7 +457,7 @@ function Rules({ rules, saveRules }) {
   const toggle = (k) => { const next = new Set(off); if (next.has(k)) next.delete(k); else next.add(k); setF({ ...f, alerts_off: [...next] }); };
   return (
     <details className="panel cc-panel cc-rules">
-      <summary className="panel-header spend-header"><span>Your rules</span><span className="cc-faint">{rules.capital ? `${rules.capital_currency === 'USD' ? usd(rules.capital) : plain(rules.capital)} capital` : 'no capital set'} · {rules.margin_pct < 100 ? `${rules.margin_pct}% margin at ${rules.margin_rate}%` : 'cash'} · calls US${rules.call_otm} out within {rules.call_max_days} days · {rules.protect ? `puts US$${rules.put_otm} out, ${rules.put_days_min} to ${rules.put_days_max} days` : 'no put'} · spreads US${rules.spread_width} wide · change</span></summary>
+      <summary className="panel-header spend-header"><span>Your rules</span><span className="cc-faint">{rules.capital ? `${rules.capital_currency === 'USD' ? cad(rules.capital) : cadAmt(rules.capital)} capital` : 'no capital set'} · {rules.margin_pct < 100 ? `${rules.margin_pct}% margin at ${rules.margin_rate}%` : 'cash'} · calls US${rules.call_otm} out within {rules.call_max_days} days · {rules.protect ? `puts US$${rules.put_otm} out, ${rules.put_days_min} to ${rules.put_days_max} days` : 'no put'} · spreads US${rules.spread_width} wide · change</span></summary>
       {RULE_GROUPS.map(([title, fields]) => (
         <div key={title} className="cc-pad cc-rule-group">
           <div className="cc-pick-head">{title}</div>
@@ -817,7 +817,7 @@ function Holdings({ positions, cash, ins, rules, data, onLoad, reload, reloadCas
   useEffect(() => { send('GET', '/api/options/sync').then(setSync).catch(() => {}); }, [positions]);
   if (!positions) return null;
   const toUsd = (n) => (cash?.currency === 'CAD' && getFx() ? n / getFx() : n);
-  const money = (n, d = 0) => (cash?.currency === 'CAD' ? plain(n, d) : cad(n, d));
+  const money = (n, d = 0) => (cash?.currency === 'CAD' ? cadAmt(n, d) : cad(n, d));
   const live = positions.filter((p) => p.status !== 'closed');
   const closed = positions.filter((p) => p.status === 'closed');
   const cashOf = (s) => cash?.stocks.find((x) => x.symbol === s) || null;

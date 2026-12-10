@@ -5,6 +5,8 @@ import PnlCalendar from './PnlCalendar.jsx';
 import Journal from './Journal.jsx';
 import TradingBook from '../pages/TradingBook.jsx';
 import CoveredCalls from '../pages/CoveredCalls.jsx';
+import CurrencyToggle, { HISTORY_NOTE } from '../components/CurrencyToggle.jsx';
+import { shown, fxRate } from '../currency.js';
 import './desk.css';
 
 const TABS = [
@@ -22,8 +24,11 @@ export default function Desk() {
         <nav className="dk-tabs" aria-label="Desk">
           {TABS.map((t) => <NavLink key={t.to} to={t.to} className={({ isActive }) => `dk-tab${isActive ? ' on' : ''}`}>{t.label}</NavLink>)}
         </nav>
+        <CurrencyToggle className="ccy-desk" />
         <Link to="/" className="dk-exit">Money Hub</Link>
       </header>
+      {/* #411: the account is in US$; with CAD on, every money figure is today's rate, history included. */}
+      {shown() === 'CAD' && fxRate() && <div className="dk-ccy-note">{HISTORY_NOTE}</div>}
       <main className="dk-main">
         <Routes>
           <Route path="/desk" element={<Navigate to="/desk/pnl" replace />} />

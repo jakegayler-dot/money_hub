@@ -4,7 +4,8 @@
 // the bins long at the local bid, each fixed sale contract short at its own price, a basis contract with its futures still open,
 // market cattle long and moved by their auction line. Made-up positions sit in the same list (kept on this computer only). C$.
 import { useEffect, useMemo, useState } from 'react';
-import { send, plain, pctS, day } from './ccFormat.js';
+// The farm book's money is CAD; it follows the header's USD/CAD toggle like every other amount (#411).
+import { send, cadAmt as plain, pctS, day } from './ccFormat.js';
 
 const STORE = 'mh.farmbook.paper';
 const loadPaper = () => { try { return JSON.parse(localStorage.getItem(STORE) || '[]').filter((p) => p && p.commodity); } catch { return []; } };

@@ -1,8 +1,10 @@
-// The desk's formats. Money is the account's US dollars.
+// The desk's formats. Money is the account's US dollars, shown in the header's USD/CAD toggle's currency (#411: C$ at today's
+// rate by default, US$ when he switches); price() is a market quote and stays US$.
+import { amt } from '../currency.js';
+
 export const get = (url) => fetch(url).then(async (r) => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`); return d; });
-const n0 = (n, d = 0) => Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
-export const money = (n, d = 0) => (n == null || !Number.isFinite(Number(n)) ? '—' : `${n < 0 ? '−' : ''}$${n0(Number(n), d)}`);
-export const pnl = (n, d = 0) => (n == null || !Number.isFinite(Number(n)) ? '—' : `${n > 0 ? '+' : n < 0 ? '−' : ''}$${n0(Number(n), d)}`);
+export const money = (n, d = 0) => amt(n, 'USD', { d });
+export const pnl = (n, d = 0) => amt(n, 'USD', { d, sign: true });
 export const tone = (n) => (n > 0.5 ? 'up' : n < -0.5 ? 'dn' : '');
 export const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
 export const price = (n) => (n == null ? '—' : Number(n).toFixed(2));

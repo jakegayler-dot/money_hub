@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Link, useLocation, useNavigate } from 'react-router-dom';
+import { inShown } from '../currency.js';
+import { useCurrency } from './CurrencyToggle.jsx';
 
 // The menu, laid out like a personal finance app (Jake, 2026-10-24: "like
 // Quicken … split by accounting tools and money management tools"):
@@ -55,10 +57,12 @@ export const GROUPS = [
 ];
 
 const groupOf = (path) => GROUPS.find((g) => g.links.some((l) => path === l.to || path.startsWith(`${l.to}/`)))?.id || null;
+// The balances are CAD; with the toggle on USD (#411) they're shown in US$ at today's rate.
 const money0 = (n) => {
-  const v = Math.round(Number(n) || 0);
+  const { value, label } = inShown(Number(n) || 0, 'CAD');
+  const v = Math.round(value);
   const s = Math.abs(v).toLocaleString('en-CA');
-  return `${v < 0 ? '−' : ''}$${s}`;
+  return `${v < 0 ? '−' : ''}${label}${s}`;
 };
 
 function useNarrow() {
@@ -103,6 +107,7 @@ function AccountGroup({ title, to, data, linkFor, folded, onFold, location, warn
 export default function Sidebar({ canSignOut = false }) {
   // Statement lines waiting for a human — refreshed on every navigation
   // and whenever the Review page approves or rejects something.
+  useCurrency(); // the balances redraw on a USD/CAD switch
   const [held, setHeld] = useState(0);
   const [accts, setAccts] = useState(null);
   const [folded, setFolded] = useState(() => { try { return new Set(JSON.parse(localStorage.getItem('moneyhub.navFolded')) || []); } catch { return new Set(); } });

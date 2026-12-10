@@ -39,6 +39,7 @@ import landRoute from './routes/land.js';
 import rewardsRoute from './routes/rewards.js';
 import optionsRoute from './routes/options.js';
 import tradingRoute from './routes/trading.js';
+import fxRoute from './routes/fx.js';
 import { readPending, matchPending } from './lib/receipts.js';
 import { pairTransfers } from './lib/transferPairs.js';
 import { reclassifyCardPayments } from './lib/postings.js';
@@ -130,6 +131,7 @@ app.use('/api/land', landRoute);
 app.use('/api/rewards', rewardsRoute);
 app.use('/api/options', optionsRoute);
 app.use('/api/trading', tradingRoute);
+app.use('/api/fx', fxRoute);
 
 // In production, this is the only Railway service — it serves the built
 // client alongside the API so there's nothing extra to deploy or wire up.

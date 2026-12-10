@@ -29,6 +29,7 @@ import { paystubSummary } from './paystubs.js';
 import { pointsSummary } from './points.js';
 import { loadCredit } from './credit.js';
 import { listScorecards } from './creditScorecard.js';
+import { usdCad, convert as fxConvert } from './options/fx.js';
 
 export const APP = 'money_hub';
 export const DEFAULT_LIMIT = 50;
@@ -126,7 +127,13 @@ const f = {
 // calculation rather than row tests.
 
 const collections = [];
-const def = (c) => { collections.push(c); return c; };
+// A trading collection (usd: its US$ money fields) says on each row which currency it came in (#411).
+const FX_FIELDS = ['currency', 'usd_cad', 'fx_date', 'fx_note'];
+const def = (c) => {
+  if (c.usd) c.fields = [...c.fields, ...FX_FIELDS.filter((f) => !c.fields.includes(f))];
+  collections.push(c);
+  return c;
+};
 
 // ---------- accounts ----------
 def({
@@ -1406,6 +1413,10 @@ def({
 });
 def({
   name: 'covered_call_positions', mode: 'js', idType: 'int', summary: true,
+  usd: ['stock_pnl', 'premium_collected', 'total_pnl', ...['money_in', 'stock_in', 'premium_in', 'put_cost', 'net_credit', 'income_per_day', 'protection_per_day',
+    'net_per_day', 'capital_needed', 'borrowed', 'interest_per_day', 'interest_per_calendar_day', 'interest_to_horizon', 'interest_to_risk', 'net_after_interest_per_day',
+    'revenue_per_day', 'max_gain', 'max_loss', 'gain_at_call', 'loss_at_put', 'loss_at_protection_end', 'loss_at_zero', 'pnl_now',
+    'per_day_by_role.calls', 'per_day_by_role.insurance', 'per_day_by_role.income_spreads', 'greeks.theta', 'greeks.vega'].map((k) => `figures.${k}`)],
   description: "SUMMARY. Jake's covered-call positions as he recorded them (Money Hub never trades): the stock, shares, cost, the price now and today's move (day), the stock's gain or loss, options cash so far (premium in, less puts and buy-backs), the legs he holds now (each with what it's worth now) and the figures: max gain and loss, breakevens, money a trading day (per_day_by_role: calls, insurance, income_spreads), put_spreads (kind insurance: bought strike above the sold one, pays for a fall between them, protection_ends at the sold strike; kind income: sold above bought, a credit, max_loss below the bought strike). greeks: delta in share-equivalents, gamma (share-equivalents per US$1), theta (US$ a day, + coming in), vega (US$ a volatility point), and each leg's. signals: what's worth knowing right now by his alert levels. status planned, open or closed.",
   fields: ['id', 'symbol', 'shares', 'cost', 'status', 'opened_on', 'closed_on', 'price', 'day', 'stock_pnl', 'premium_collected', 'total_pnl', 'legs', 'open_legs', 'figures', 'greeks', 'signals', 'option_prices', 'earnings', 'notes', 'source', 'synced_at'],
   search: ['symbol', 'status'], date: 'opened_on', filters: [],
@@ -1419,6 +1430,7 @@ def({
 // The trading book (Nov 24): one row a structure (put credit spread, iron condor ...), open and staged, priced now.
 def({
   name: 'trading_book', mode: 'js', idType: 'text', summary: true,
+  usd: ['credit', 'debit', 'net', 'max_loss', 'max_gain', 'pnl_now', 'pnl_prev', 'close_cost', 'theta', 'account_usd', 'book_max_loss', 'cap_total', 'account_close', 'realized_since_set'],
   description: "SUMMARY. Jake's Wealthsimple options book as the Trading book page shows it (lib/options/book.js): one row a structure (put or call credit spread, iron condor, debit spreads, single legs), open or staged (his plans; Money Hub never trades). symbol, sector, price (live) and day (its move); kind, label, expiry, contracts, credit or debit, max_loss, max_gain, breakevens; pnl_now and pnl_prev (at the previous close) by Black-Scholes at each leg's IV, 50% where none is known (iv_assumed); close_cost; dte; checks: his own management rules and caps in words (profit take, stop, through or near a sold strike, expiry, half-day, superficial-loss block). account_usd is the account size he set on the page. US$.",
   fields: ['id', 'symbol', 'sector', 'price', 'day', 'kind', 'label', 'core', 'expiry', 'contracts', 'credit', 'debit', 'net', 'max_loss', 'max_gain', 'breakevens', 'pnl_now', 'pnl_prev', 'close_cost', 'dte', 'staged', 'iv_assumed', 'checks', 'account_usd',
     'delta', 'theta', 'book_max_loss', 'cap_total', 'cap_breaches', 'account_source', 'account_close', 'account_set_at', 'realized_since_set'],
@@ -1450,6 +1462,7 @@ def({
 // updated using a simple x +/- days realized gains method"; lib/options/wsLedger.js).
 def({
   name: 'wealthsimple_ledger', mode: 'js', idType: 'text', summary: true,
+  usd: ['realized', 'flows', 'change', 'value', 'start_value', 'change_d', 'change_w', 'change_m'],
   description: "SUMMARY. Jake's Wealthsimple account as a plain ledger, newest day first (id = the New York date): the starting value x (start_date, start_value, start_source: broker = Wealthsimple's own value at a close, set = the size he set on the Trading book, money_hub = Money Hub's Wealthsimple account when the ledger began), then each day's realized P&L from closed trades (realized), money moved in or out (flows), change and the value after it. A day with no closed trades carries the value over. No model, no marks of open positions. US$; usd_cad is the Bank of Canada rate. change_d, change_w, change_m: today, the last 7 and 30 days.",
   fields: ['id', 'date', 'realized', 'flows', 'change', 'value', 'start_date', 'start_value', 'start_source', 'start_label', 'usd_cad', 'change_d', 'change_w', 'change_m'],
   search: [], date: 'date', filters: [],
@@ -1465,6 +1478,7 @@ def({
 
 def({
   name: 'covered_call_earnings', mode: 'js', idType: 'text', summary: true,
+  usd: ['shares_change', 'calls', 'puts', 'options', 'total', 'by_stock[].shares_change', 'by_stock[].calls', 'by_stock[].puts', 'by_stock[].total'],
   description: "SUMMARY. What Jake's covered-call holdings earned in each of the last five completed US sessions, newest first (id = the session date): the shares' move (the shares he holds now, from the day each position was opened, times that day's change in the close), the call and put premium in his Money Hub entries dated that day, the total, by stock. US$; usd_cad is the Bank of Canada rate for CAD.",
   fields: ['id', 'date', 'shares_change', 'calls', 'puts', 'options', 'total', 'by_stock', 'usd_cad', 'note'],
   search: [], date: 'date', filters: [],
@@ -1480,13 +1494,57 @@ const byName = new Map(collections.map((c) => [c.name, c]));
 
 /** Filter names a collection accepts, in catalog order. */
 function filterNames(c) {
-  return ['search', 'id', ...(c.date ? ['from', 'to'] : []), ...c.filters.map((x) => x.name)].filter((n, i, a) => a.indexOf(n) === i)
+  return ['search', 'id', ...(c.date ? ['from', 'to'] : []), ...c.filters.map((x) => x.name), 'currency'].filter((n, i, a) => a.indexOf(n) === i)
     .filter((n) => n !== 'search' || (c.search && c.search.length));
 }
+
+// ---- Currency (#411, Dec 10) ----------------------------------------------------
+// Every read takes currency=CAD (the default, as Jake sees Money Hub) or USD. The trading desk's collections are worked in the
+// market's US dollars; their money fields (usd: top-level names, "obj.key" or "list[].key") are turned into the currency asked
+// for at the app's one rate (lib/options/fx.js, the same the header's toggle uses), so an agent quotes what Jake sees. Market
+// quotes (share and option prices, strikes, breakevens, per-share cost) are never converted. The farm, household and tax
+// collections are kept in CAD; asked for US$, they say so rather than convert.
+export const CURRENCY_NOTE = 'currency=CAD (default) or USD: the trading desk\'s US$ money figures (credits, max loss, P&L, account value) come in the currency asked for at today\'s Bank of Canada rate (usd_cad, fx_date); share and option prices, strikes and breakevens stay US$ (the market\'s quote). Realized history is converted at today\'s rate, not each trade\'s own-day rate.';
+
+function convertPath(o, path, from, to, rate) {
+  if (!o || typeof o !== 'object') return;
+  const arr = path.indexOf('[].');
+  const dot = path.indexOf('.');
+  if (arr !== -1 && (dot === -1 || arr < dot)) {
+    const k = path.slice(0, arr);
+    if (Array.isArray(o[k])) {
+      // a copy of the list (the row given is never changed), each item copied as it's converted
+      o[k] = o[k].map((x) => {
+        if (!x || typeof x !== 'object') return x;
+        const y = { ...x };
+        convertPath(y, path.slice(arr + 3), from, to, rate);
+        return y;
+      });
+    }
+    return;
+  }
+  if (dot !== -1) {
+    const k = path.slice(0, dot);
+    if (o[k] && typeof o[k] === 'object' && !Array.isArray(o[k])) { o[k] = { ...o[k] }; convertPath(o[k], path.slice(dot + 1), from, to, rate); }
+    return;
+  }
+  if (path in o) o[path] = convertAmount(o[path], from, to, rate);
+}
+
+/** A desk row's money fields (c.usd) in `to`. Pure. */
+export function rowInCurrency(row, paths, to, rate, from = 'USD') {
+  if (!row || from === to || !(rate > 0)) return row;
+  const o = { ...row };
+  for (const p of paths) convertPath(o, p, from, to, rate);
+  return o;
+}
+
+const convertAmount = (n, from, to, rate) => (typeof n === 'boolean' ? n : fxConvert(n, from, to, rate));
 
 export function catalog() {
   return {
     app: APP,
+    currency: CURRENCY_NOTE,
     collections: collections.map((c) => ({
       name: c.name, description: c.description, filters: filterNames(c), fields: c.fields,
     })),
@@ -1512,6 +1570,7 @@ export function parseQuery(c, query) {
       else if (k === 'from' || k === 'to') spec = { type: 'date' };
       else if (k === 'limit') spec = { type: 'int' };
       else if (k === 'id') spec = { type: c.idType === 'text' ? 'text' : 'int' };
+      else if (k === 'currency') spec = { type: 'enum', values: ['cad', 'usd'] };
     }
     const v = PARSE[spec.type](raw, spec);
     if (v === undefined) {
@@ -1571,13 +1630,30 @@ async function runJs(c, q, ctx, limit) {
 }
 
 /** GET /api/sentinel/read/:collection */
-export async function readCollection(name, query, { now = new Date() } = {}) {
+export async function readCollection(name, query, { now = new Date(), fx: givenFx } = {}) {
   const c = byName.get(name);
   if (!c) throw new ReadError(404, `Unknown collection "${name}". GET /api/sentinel/read lists them.`);
   const q = parseQuery(c, query);
+  const wanted = (q.currency || 'cad').toUpperCase();
+  delete q.currency;
   const limit = Math.min(q.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
   const ctx = { today: reginaToday(now) };
-  const { rows, total } = c.mode === 'sql' ? await runSql(c, q, ctx, limit) : await runJs(c, q, ctx, limit);
+  let { rows, total } = c.mode === 'sql' ? await runSql(c, q, ctx, limit) : await runJs(c, q, ctx, limit);
+  // The contract's shape stays (collection, rows, count, total, truncated): which currency a trading row is in rides on the row
+  // (currency, usd_cad, fx_date, fx_note). The CAD collections' rows already say currency CAD and aren't converted.
+  if (c.usd && rows.length) {
+    const fx = givenFx !== undefined ? givenFx : await usdCad({ keep: false }).catch(() => null);
+    const rate = fx?.rate > 0 ? fx.rate : null;
+    const to = rate ? wanted : 'USD';
+    const stamp = { currency: to, usd_cad: rate, fx_date: fx?.date || null,
+      fx_note: !rate ? (wanted === 'USD' ? null : 'No exchange rate is available yet, so these figures are still US$.')
+        : `${to === 'CAD' ? 'Money figures converted from US$ at' : 'US$; CAD at'} the Bank of Canada's ${fx.date || ''} rate${fx.fallback ? ' (the last good one: today\'s couldn\'t be fetched)' : ''}${to === 'CAD' ? ', realized history too (not each trade\'s own-day rate); share and option prices, strikes and breakevens stay US$' : ''}.` };
+    rows = rows.map((r) => {
+      const o = { ...rowInCurrency(r, c.usd, to, rate), ...stamp };
+      if (to === 'CAD' && typeof o.note === 'string') o.note = o.note.replace(/^US\$;/, 'C$, converted from US$ at today\'s rate;');
+      return o;
+    });
+  }
   // Keep the response under ~200 KB: drop rows from the end if needed.
   let out = rows;
   while (out.length > 1 && Buffer.byteLength(JSON.stringify(out)) > MAX_BYTES) out = out.slice(0, Math.max(1, Math.floor(out.length * 0.8)));
@@ -1585,3 +1661,5 @@ export async function readCollection(name, query, { now = new Date() } = {}) {
 }
 
 export const COLLECTION_NAMES = collections.map((c) => c.name);
+/** The US$ money fields of a trading collection (empty for the CAD ones). */
+export const usdFields = (name) => byName.get(name)?.usd || [];
