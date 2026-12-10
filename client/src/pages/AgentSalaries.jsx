@@ -55,6 +55,7 @@ export default function AgentSalaries() {
                         <div><div style={faint}>Loans</div>{(a.loans || []).length ? a.loans.map((l) => (
                           <div key={l.id}>{l.product} ({l.lender}): {l.status === 'applied' ? 'applied' : `${cad(l.balance)} left of ${cad(l.principal)}, ${cad(l.payment)} a month at ${l.rate_pct}%`}{l.late_count ? `, late ${l.late_count}×` : ''}{l.for ? ` · for ${l.for}` : ''}</div>
                         )) : 'None'}</div>
+                        {(a.ventures || []).length > 0 && <div><div style={faint}>Ventures</div>{a.ventures.map((v, i) => <div key={i}>{v.title}: {v.status === 'needs_funds' ? `waiting on ${cad(v.cost)}` : `${cad(v.put_in)} in, ${cad(v.back)} back`}{['closed', 'failed'].includes(v.status) ? ` (${v.status})` : ''}</div>)}</div>}
                         <div><div style={faint}>In their charge</div>{(a.assets || []).length ? a.assets.map((x, i) => <div key={i}>{x.name}{x.value != null ? ` (${cad(x.value)})` : ''}</div>) : 'Nothing yet'}</div>
                       </div>
                     </td></tr>
