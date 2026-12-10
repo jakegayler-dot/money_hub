@@ -25,11 +25,11 @@ export default function AgentSalaries() {
   return (
     <div className="page">
       <h1>Agent salaries</h1>
-      <p style={faint}>Mike Burry's books for Andrew's agents{data.at ? `, as Andrew sent them ${new Date(data.at).toLocaleString('en-CA', { timeZone: 'America/Regina' })}` : ''}. Allowances go in on the 1st; compute bills and loan payments come out then too; savings earn interest monthly.</p>
+      <p style={faint}>Mike Burry's books for Andrew's agents{data.at ? `, as Andrew sent them ${new Date(data.at).toLocaleString('en-CA', { timeZone: 'America/Regina' })}` : ''}. Allowances go in on the 1st; compute bills and loan payments come out then too; savings earn interest monthly, and the spread fund earns (or loses) what Vince's trading account actually made. Loans follow Jake's own credit: his card until his file is sorted.</p>
       {!agents.length ? <div className="panel">Nothing sent from Andrew yet.</div> : <>
         <div className="kpis" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 16 }}>
           {[['Allowances a month', t.monthly], ['To spend', t.spending], [`${label.cash} (${rates.cash ?? 1}%)`, t.cash], [`${label.treasury} (${rates.treasury ?? 2.5}%)`, t.treasury],
-            [`${label.spread} (${rates.spread ?? 15}%)`, t.spread], ['Lent out by Grant', t.lent]].map(([k, v]) => (
+            [`${label.spread} (Vince's actual return${rates.spread != null ? `, ${rates.spread}%/yr lately` : ''})`, t.spread], ['Lent out by Grant', t.lent]].map(([k, v]) => (
             <div key={k} className="panel" style={{ padding: 12 }}><div style={faint}>{k}</div><div style={{ fontSize: 22, fontWeight: 600 }}>{cad(v)}</div></div>
           ))}
         </div>
