@@ -166,11 +166,16 @@ router.get('/linking', ah(async (req, res) => {
   res.json({ changed: Array.isArray(made) ? made.length : 0 });
 }));
 
-// "This payment paid this bill" — a ledger entry already there.
+// "This payment paid this bill" — a ledger entry already there. Body: { transaction_id } (the ledger entry's id;
+// paid_from, linked_transaction_id and tx_id are taken too: agents' names for it, #436). Works on an unpaid bill, and on
+// one already marked paid with no payment on file (a cheque entered on its own): then the GST return counts the
+// purchase once, on the bill.
+const txIdFrom = (b = {}) => Number([b.transaction_id, b.linked_transaction_id, b.paid_from, b.tx_id]
+  .find((v) => v != null && v !== '' && Number(v) > 0)) || null;
 router.post('/:id/link', ah(async (req, res) => {
-  const txId = Number(req.body?.transaction_id);
-  if (!txId) return res.status(400).json({ error: 'transaction_id is required.' });
-  const r = await withTransaction((client) => linkBillToTransaction(client, Number(req.params.id), txId));
+  const txId = txIdFrom(req.body);
+  if (!txId) return res.status(400).json({ error: 'Send { "transaction_id": <the id of the ledger entry that paid this bill> }.' });
+  const r = await withTransaction((client) => linkBillToTransaction(client, Number(req.params.id), txId, { paidToo: true }));
   setImmediate(() => matchPending().catch(() => {}));
   res.json({ ok: true, nextBill: r.nextBill });
 }));
@@ -597,7 +602,8 @@ router.post('/vendors/:payeeId/reconcile/undo', ah(async (req, res) => {
   res.json(await statementFor(payeeId));
 }));
 
-router.patch('/:id', ah(async (req, res) => {
+// An edit; PUT is taken the same way (agents reach for it: #436), only the fields sent change.
+const editBill = ah(async (req, res) => {
   req.body = withAliases(req.body || {}); // interest_rate_pct, interest_starts…
   const named = [req.body.vendor, req.body.payee, req.body.payee_name, req.body.vendor_name].find((v) => typeof v === 'string' && v.trim());
   if (req.body.payee_id === undefined && named) req.body.payee_id = await payeeId(pool, named.trim());
@@ -609,6 +615,14 @@ router.patch('/:id', ah(async (req, res) => {
   const { rows: currentRows } = await pool.query('SELECT * FROM bills WHERE id = $1', [req.params.id]);
   if (!currentRows.length) return res.status(404).json({ error: 'not found' });
   const current = currentRows[0];
+
+  // The payment that paid it (#436: Malcolm sent paid_from to tie bill 17 to cheque #584): linked like POST /:id/link.
+  const linkTo = txIdFrom(req.body);
+  if (linkTo && Number(current.linked_transaction_id) !== linkTo) {
+    await withTransaction((client) => linkBillToTransaction(client, current.id, linkTo, { paidToo: true }));
+    const { rows: [fresh] } = await pool.query('SELECT * FROM bills WHERE id = $1', [current.id]);
+    Object.assign(current, fresh);
+  }
 
   const touchesFinancials =
     amount !== undefined || due_date !== undefined || has_gst !== undefined || gst_pct !== undefined
@@ -711,7 +725,9 @@ router.patch('/:id', ah(async (req, res) => {
   await settle(bill.payee_id);
   if (current.payee_id && current.payee_id !== bill.payee_id) await settle(current.payee_id);
   res.json(bill);
-}));
+});
+router.patch('/:id', editBill);
+router.put('/:id', editBill);
 
 router.delete('/:id', ah(async (req, res) => {
   const { rows: [gone] } = await pool.query('DELETE FROM bills WHERE id = $1 RETURNING payee_id', [req.params.id]);

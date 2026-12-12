@@ -150,8 +150,9 @@ function ToFix({ r, send, pickFile, busy }) {
   const [gst, setGst] = useState({});
   const [gstNo, setGstNo] = useState({});
   if (!items.length && !r.flags.unpaid_invoices.length) return null;
-  const order = { no_receipt_gst_unknown: 0, no_receipt: 1, gst_not_recorded: 2, no_gst_number: 3, check_treatment: 4 };
-  items.sort((a, b) => Math.min(...a.flags.map((f) => order[f])) - Math.min(...b.flags.map((f) => order[f])) || a.farm_amount - b.farm_amount);
+  const order = { likely_paid_bill: -2, likely_paid_twice: -1, no_receipt_gst_unknown: 0, no_receipt: 1, gst_not_recorded: 2, no_gst_number: 3, check_treatment: 4 };
+  const rank = (e) => Math.min(...e.flags.map((f) => order[f] ?? 5));
+  items.sort((a, b) => rank(a) - rank(b) || a.farm_amount - b.farm_amount);
   return (
     <div className="panel">
       <div className="panel-header">To fix before filing · {items.length + r.flags.unpaid_invoices.length}</div>
@@ -172,8 +173,21 @@ function ToFix({ r, send, pickFile, busy }) {
                 {e.flags.map((f) => <div key={f} className="gst-flag">{r.flag_text[f]}</div>)}
                 {e.itc_up_to > 0 && <div className="split-lines">Up to {cents(e.itc_up_to)} back</div>}
                 {e.itc > 0 && <div className="split-lines">Claiming {cents(e.itc)}</div>}
+                {e.likely_pair && (
+                  <div className="split-lines">
+                    {e.transaction_id != null
+                      ? `Bill: ${e.likely_pair.bill_name} (${e.likely_pair.bill_date})${e.counted_on_bill ? `, not claiming ${cents(e.counted_on_bill)} here` : ''}`
+                      : `Payment: ${e.likely_pair.tx_description || 'ledger entry'} (${e.likely_pair.tx_date})`}
+                  </div>
+                )}
               </td>
               <td className="gst-actions">
+                {e.likely_pair && (
+                  <span className="gst-inline">
+                    <button className="small" onClick={() => send('POST', `/api/bills/${e.likely_pair.bill_id}/link`, { transaction_id: e.likely_pair.transaction_id })}>Link them</button>
+                    <button className="small secondary" onClick={() => send('POST', '/api/tax/gst/not-same', { bill_id: e.likely_pair.bill_id, transaction_id: e.likely_pair.transaction_id })}>Not the same</button>
+                  </span>
+                )}
                 {(e.flags.includes('no_receipt') || e.flags.includes('no_receipt_gst_unknown')) && (
                   <button className="small" disabled={busy === `up:${e.key}`} onClick={() => pickFile(e)}>{busy === `up:${e.key}` ? 'Reading…' : 'Upload receipt'}</button>
                 )}

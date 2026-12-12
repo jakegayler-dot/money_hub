@@ -213,6 +213,20 @@ router.get('/gst/candidates', ah(async (req, res) => {
   res.json(rows.map((r) => ({ ...r, date: toISODate(r.date), amount: Number(r.amount) })));
 }));
 
+// A bill and a payment the return took for one purchase (flags.likely_duplicates, #436) that are two: both claim their GST
+// again, and the payment is never matched to that bill on its own (the same note "this payment wasn't that bill" the
+// Bills tab keeps when a link is undone). Linking them instead is POST /api/bills/:bill_id/link { transaction_id }.
+router.post('/gst/not-same', ah(async (req, res) => {
+  const billId = Number(req.body?.bill_id);
+  const txId = Number(req.body?.transaction_id);
+  if (!billId || !txId) return res.status(400).json({ error: 'Send { "bill_id": ..., "transaction_id": ... }.' });
+  const [{ rows: [b] }, { rows: [t] }] = await Promise.all([
+    pool.query('SELECT id FROM bills WHERE id = $1', [billId]), pool.query('SELECT id FROM transactions WHERE id = $1', [txId])]);
+  if (!b || !t) return res.status(404).json({ error: `${!b ? 'Bill' : 'Transaction'} not found.` });
+  await pool.query('INSERT INTO bill_link_rejections (bill_id, transaction_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [billId, txId]);
+  res.json({ ok: true });
+}));
+
 // Money to or from CRA that looks like GST/HST but isn't linked to a
 // quarter — it's counting as income or spending until it is.
 router.get('/gst/unlinked', ah(async (req, res) => {

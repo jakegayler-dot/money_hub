@@ -20,6 +20,9 @@
 // (vendorAccount.js billDate), paid or not; the payment that pays it (linked to the bill, or paid on account and applied
 // to bills) isn't on the return. Everything bought without an invoice is counted on its ledger entry, at its date.
 // A recurring bill counts once it's paid or its invoice is in (received date); the copy waiting for next month doesn't.
+// An unpaid bill with no invoice date counts when it's due (gstBillDate). A bill and a payment that look like one
+// purchase but aren't linked (likelyBillPayments: same amount and payee, close dates) count once, on the bill, and are
+// flagged until they're linked or said to be different (#436, Jake Dec 12).
 //
 // An ITC can be claimed for four years, so a receipt read after a
 // return was filed is claimed on the next one ("ITCs from earlier periods"); an ITC that no longer stands (moved to the
@@ -43,7 +46,7 @@ export const TREATMENT_LABEL = { taxable: 'GST charged', zero_rated: 'Zero-rated
 const GUESS = [
   // Meals and entertainment are taxable but only half the GST is a credit.
   ['taxable', /meal|entertain|restaurant/i],
-  ['exempt', /insur|interest|bank|service charge|account fee|\bfees?\b.*(bank|account)|wage|salar|payroll|\blabou?r\b|employ|property tax|municipal tax|\btaxes\b|licen[cs]|registration|\bsgi\b|donat|charit|\bcra\b|levy|levies|check-?off|land rent|cash rent|pasture rent|\brent\b|lease of land|membership|dues|association/i],
+  ['exempt', /insur|interest|bank|service charge|account fee|\bfees?\b.*(bank|account)|wage|salar|payroll|\blabou?r\b|employ|property tax|municipal tax|\btaxes\b|licen[cs]|registration|\bsgi\b|donat|charit|\bcra\b|levy|levies|check-?off|land rent|cash rent|pasture rent|\brent\b|lease of land|membership|dues|association|mortgage|loan payment|principal|\bnsf\b/i],
   ['zero_rated', /fertili[sz]|\bseed|chemical|herbicide|fungicide|insecticide|pesticide|inoculant|\bfeed\b|\bhay\b|straw|silage|fodder|grain purchase|mineral|\bsalt\b|supplement|livestock purchase|cattle purchase|bull purchase|heifer|calf purchase|calves|breeding stock/i],
 ];
 export function guessTreatment(...names) {
@@ -53,6 +56,11 @@ export function guessTreatment(...names) {
   return null;
 }
 const HALF_ITC = /meal|entertain|restaurant/i;
+// Lines with no GST whatever their category says nothing about (#436, Malcolm on Q1 2026: $248.60 of "GST missing" was
+// on FCC mortgage and NSF lines): a mortgage or loan payment (a financial service, exempt) and a returned (NSF) item or
+// its charge (not a purchase of anything; the bounce and its reversal cancel). Read off the entry's description, payee
+// and category when Jake hasn't set how GST applies to it or its category.
+const NO_GST_TEXT = /mortgage|loan (pmt|payment|repayment)|principal|\bnsf\b|non-?sufficient|returned (item|cheque|check|payment)|\bitem returned\b/i;
 
 // Income that's a sale of something (line 90: taxable and zero-rated sales in Canada) vs. other revenue (line 91:
 // program payments, insurance proceeds, rebates, patronage, interest).
@@ -230,7 +238,9 @@ export async function gstEntries(from, to, db = pool) {
     else {
       const set = lines.map(({ l }) => l.category_treatment || l.parent_treatment).filter(Boolean);
       if (set.length) { treatment = set.includes('taxable') ? 'taxable' : set.includes('zero_rated') ? 'zero_rated' : 'exempt'; source = 'category'; }
-      else {
+      else if (NO_GST_TEXT.test([e.description, e.payee, ...e.categories.flatMap((c) => [c.name, c.parent])].filter(Boolean).join(' / '))) {
+        treatment = 'exempt'; source = 'guess';
+      } else {
         const guesses = lines.map(({ l }) => guessTreatment(l.category, l.parent_category)).filter(Boolean);
         if (guesses.length) { treatment = guesses.includes('taxable') ? 'taxable' : guesses.includes('zero_rated') ? 'zero_rated' : 'exempt'; source = 'guess'; }
       }
@@ -261,6 +271,24 @@ export async function gstEntries(from, to, db = pool) {
     e.receipt_rules = total >= 500 ? 'From $500: supplier, date, total, GST number, GST, your name, terms and what was bought'
       : total >= 100 ? 'From $100: supplier, date, total, GST number and the GST' : 'Under $100: supplier, date and total';
     expenses.push(e);
+  }
+  // A bill and a payment that look like one purchase (#436): its GST is counted once, on the bill (the invoice is the
+  // purchase, as when they're linked), and both wait to be linked, or said to be different, before the return is ready.
+  const pairs = await likelyBillPayments(from, to, db);
+  if (pairs.length) {
+    const byTx = new Map(pairs.map((p) => [p.transaction_id, p]));
+    const byBill = new Map(pairs.map((p) => [p.bill_id, p]));
+    for (const e of expenses) {
+      const p = e.transaction_id != null ? byTx.get(Number(e.transaction_id)) : byBill.get(Number(e.bill_id));
+      if (!p) continue;
+      e.likely_pair = p;
+      if (e.transaction_id != null) {
+        e.counted_on_bill = e.itc; // what it would have claimed: the bill claims it instead
+        e.itc = 0;
+        e.itc_up_to = 0;
+        e.flags = ['likely_paid_bill'];
+      } else e.flags.push('likely_paid_twice');
+    }
   }
   expenses.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   // A payment once claimed on its own, now counted on the invoices it paid (for returns filed before Nov 15's change).
@@ -303,9 +331,73 @@ async function invoiceRows(from, to, db) {
     [from, to]);
   return rows
     // A recurring bill not yet paid and with no invoice date is the next cycle waiting, not an invoice.
-    .filter((b) => b.frequency === 'one_time' || b.received_date || b.status === 'paid')
-    .map((b) => ({ ...b, date: billDate(b), credit_txs: (b.credit_txs || []).map(Number) }))
+    .filter(countsOnReturn)
+    .map((b) => ({ ...b, date: gstBillDate(b), credit_txs: (b.credit_txs || []).map(Number) }))
     .filter((b) => b.date >= from && b.date <= to && businessShare(b) > 0);
+}
+const countsOnReturn = (b) => b.frequency === 'one_time' || b.received_date || b.status === 'paid';
+
+/**
+ * The day a bill's GST counts. With an invoice date, that day (GST is payable when invoiced). An unpaid bill with no
+ * invoice date counts when it's due, not when it was typed in (#436, Jake Dec 12: "don't claim ITC on unpaid future
+ * bills in the current period": next May's land rent, entered in December, was claimed in Q4 2026; rent's GST is
+ * payable when it's due). Paid ones as before (vendorAccount.js billDate), so filed returns don't move.
+ */
+export function gstBillDate(b) {
+  if (b.status !== 'paid' && !b.received_date && b.due_date) return toISODate(b.due_date);
+  return billDate(b);
+}
+
+/**
+ * A bill and a ledger payment that look like the same purchase but aren't tied together (#436: bill 17, the land rent
+ * paid by cheque #584, marked paid on its own while the cheque came in from the bank, both claiming $2,182.50):
+ * the exact amount, the same payee (or none on the payment), and the payment within 60 days of the bill's date, due
+ * date or paid date. One payment per bill and one bill per payment, the closest. Each pair has a side in this period.
+ * A pair said to be different (bill_link_rejections) isn't one.
+ */
+export async function likelyBillPayments(from, to, db = pool) {
+  const { rows } = await db.query(
+    `SELECT b.id AS bill_id, b.name AS bill_name, b.status, b.frequency, b.received_date, b.due_date, b.created_at, b.paid_date,
+            t.id AS transaction_id, t.date AS tx_date, t.description AS tx_description, b.amount
+     FROM bills b
+     JOIN transactions t ON t.amount < 0 AND ABS(-t.amount - b.amount) < 0.005
+     WHERE b.loan_id IS NULL AND b.amount > 0 AND b.linked_transaction_id IS NULL
+       AND NOT EXISTS (SELECT 1 FROM credit_applications ca WHERE ca.bill_id = b.id)
+       AND NOT t.is_transfer AND NOT t.is_debt_service AND t.tax_kind IS NULL
+       AND NOT (t.account_id IS NOT NULL AND t.credit_card_id IS NOT NULL)
+       AND NOT ${PAYS_BILLS}
+       AND NOT EXISTS (SELECT 1 FROM bill_link_rejections r WHERE r.bill_id = b.id AND r.transaction_id = t.id)
+       AND (t.payee_id IS NULL OR b.payee_id IS NULL OR t.payee_id = b.payee_id)
+       AND t.date BETWEEN $1::date - 200 AND $2::date + 200
+       AND COALESCE(b.received_date, b.due_date) BETWEEN $1::date - 400 AND $2::date + 400`,
+    [from, to]);
+  const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+  const cands = [];
+  for (const r of rows) {
+    if (!countsOnReturn(r)) continue;
+    const date = gstBillDate(r);
+    const txDate = toISODate(r.tx_date);
+    const near = [date, toISODate(r.due_date), r.paid_date ? toISODate(r.paid_date) : null].filter(Boolean)
+      .map((d) => days(d, txDate));
+    const gap = Math.min(...near);
+    if (gap > 60) continue;
+    const inPeriod = (d) => d >= from && d <= to;
+    if (!inPeriod(date) && !inPeriod(txDate)) continue;
+    cands.push({ bill_id: r.bill_id, bill_name: r.bill_name, bill_date: date, transaction_id: r.transaction_id,
+      tx_date: txDate, tx_description: r.tx_description || null, amount: r2(r.amount), gap });
+  }
+  cands.sort((a, b) => a.gap - b.gap || a.bill_id - b.bill_id || a.transaction_id - b.transaction_id);
+  const bills = new Set();
+  const txs = new Set();
+  const out = [];
+  for (const c of cands) {
+    if (bills.has(c.bill_id) || txs.has(c.transaction_id)) continue;
+    bills.add(c.bill_id);
+    txs.add(c.transaction_id);
+    delete c.gap;
+    out.push(c);
+  }
+  return out;
 }
 
 export const FLAG_TEXT = {
@@ -314,6 +406,8 @@ export const FLAG_TEXT = {
   gst_not_recorded: 'GST not recorded: the receipt is here, enter the GST from it',
   no_gst_number: "The receipt doesn't show the supplier's GST number (needed from $100)",
   check_treatment: 'Uncategorized or unknown: counted as GST charged, check it',
+  likely_paid_bill: 'Looks like the payment of a bill (same amount and payee, close date): its GST is counted once, on the bill. Link them, or say they are different',
+  likely_paid_twice: 'A payment in the ledger looks like this bill paid (same amount and payee, close date): its GST is counted here only. Link them, or say they are different',
 };
 
 const sum = (xs, f) => r2(xs.reduce((a, x) => a + (Number(f(x)) || 0), 0));
@@ -447,6 +541,10 @@ export async function gstReturn(start, db = pool) {
       no_gst_number: count('no_gst_number').length,
       check_treatment: count('check_treatment').length,
       guessed: expenses.filter((e) => e.treatment_source === 'guess').length,
+      // Bills and payments that look like one purchase: link each (POST /api/bills/:bill_id/link { transaction_id }) or
+      // say they're different (POST /api/tax/gst/not-same { bill_id, transaction_id }).
+      likely_duplicates: [...new Map(expenses.filter((e) => e.likely_pair)
+        .map((e) => [`${e.likely_pair.bill_id}:${e.likely_pair.transaction_id}`, e.likely_pair])).values()],
       unpaid_invoices: unpaid.map((d) => ({ id: d.id, number: d.number, party: d.party_name, date: toISODate(d.date), gst: Number(d.gst), total: Number(d.total) })),
       open: flagged.length,
     },

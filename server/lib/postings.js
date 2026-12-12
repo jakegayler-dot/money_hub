@@ -740,17 +740,28 @@ async function linkableTx(client, txId, direction = 'out') {
 /**
  * Marks a bill paid BY a transaction already in the ledger — no new money
  * movement. The bill's category fills in if the transaction has none.
+ *
+ * A bill already marked paid with no payment on file (paid by a cheque entered on its own) can be tied to that
+ * cheque too (#436, Jake Dec 12: Malcolm found bill 17 and cheque #584 both claiming the same GST on the return):
+ * it stays paid, takes the cheque's date, and doesn't roll forward again (marking it paid already did that). Only when
+ * asked for (paidToo: someone named the payment); the automatic matching leaves paid bills alone.
  */
-export async function linkBillToTransaction(client, billId, txId) {
+export async function linkBillToTransaction(client, billId, txId, { paidToo = false } = {}) {
   const tx = await linkableTx(client, txId);
   const { rows } = await client.query('SELECT * FROM bills WHERE id = $1 FOR UPDATE', [billId]);
   const bill = rows[0];
   if (!bill) throw new PostingError('Bill not found.');
-  if (bill.status === 'paid') throw new PostingError(`"${bill.name}" is already marked paid.`);
+  const paidAlone = paidToo && bill.status === 'paid' && !bill.linked_transaction_id;
+  if (bill.status === 'paid' && !paidAlone) {
+    throw new PostingError(bill.linked_transaction_id
+      ? `"${bill.name}" is already marked paid by another payment (transaction ${bill.linked_transaction_id}).`
+      : `"${bill.name}" is already marked paid.`);
+  }
   await client.query(
     `UPDATE bills SET status = 'paid', paid_date = $1, linked_transaction_id = $2, linked_existing = true WHERE id = $3`,
     [tx.date, tx.id, bill.id]
   );
+  await client.query('DELETE FROM bill_link_rejections WHERE bill_id = $1 AND transaction_id = $2', [bill.id, tx.id]);
   if (!tx.category_id && !tx.is_split) {
     const cat = bill.category_id || await categoryIdByName(client, bill.category);
     if (cat) await client.query('UPDATE transactions SET category_id = $1 WHERE id = $2', [cat, tx.id]);
@@ -762,7 +773,7 @@ export async function linkBillToTransaction(client, billId, txId) {
   }
   const { rows: [fresh] } = await client.query('SELECT * FROM transactions WHERE id = $1', [tx.id]);
   await splitFinanceInterest(client, bill, fresh);
-  const nextBill = await rollBillForward(client, bill);
+  const nextBill = paidAlone ? null : await rollBillForward(client, bill);
   return { bill, nextBill };
 }
 
