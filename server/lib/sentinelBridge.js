@@ -7,6 +7,7 @@
 //
 //   GET  /api/sentinel/actions/routes   → { routes: [{ method, path }] } every /api route, minus the excluded
 //   POST /api/sentinel/actions/api      { method, path, query?, body? } → { ok, status, body, truncated? }
+//        a file (a receipt's PDF) comes back as body.file { mime, name, size, data_base64 }
 //        422 not an allowed route · 504 took over 25 s · 502 the call failed
 // Auth: Bearer SENTINEL_ACTION_KEY (requireActionKey).
 import crypto from 'node:crypto';
@@ -14,6 +15,7 @@ import crypto from 'node:crypto';
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const MAX_BODY = 4 * 1024 * 1024; // Nov 2: big pages (a course's whole learning path, the desk) came back cut; Sentinel outlines and picks from them
 const TIMEOUT_MS = 25000;
+const MAX_FILE = 20 * 1024 * 1024; // a file handed over whole (a receipt's PDF), as Andrew keeps them
 // The bridge itself and Sentinel's routes, sign-in, the machine ingest routes (their own keys), uploads that take
 // raw files, and the Quicken import.
 const EXCLUDED = [/^\/api\/sentinel/i, /^\/api\/auth(\/|$)/i, /\/(login|logout|password)(\/|$)/i, /\/ingest(\/|$)/i,
@@ -105,6 +107,15 @@ export function makeCaller(getPort, timeoutMs = TIMEOUT_MS) {
     const r = await fetch(`http://127.0.0.1:${port}${path}${queryString(query)}`, {
       method, headers, body: withBody ? JSON.stringify(body ?? {}) : undefined, signal: AbortSignal.timeout(timeoutMs),
     });
+    // A file (a receipt's PDF or photo, Dec 14 #461): read as text, its bytes came back mangled and couldn't be attached
+    // in Andrew's chat. It goes over whole, as base64 with its type and name.
+    const type = String(r.headers.get('content-type') || '').toLowerCase();
+    if (r.status < 400 && type && !/json|^text\/|xml|javascript/.test(type)) {
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.length > MAX_FILE) return { status: 413, body: { error: `The file is ${(buf.length / 1048576).toFixed(1)} MB; the bridge hands over files up to ${MAX_FILE / 1048576} MB` } };
+      const name = /filename="?([^";]+)"?/i.exec(r.headers.get('content-disposition') || '')?.[1] || null;
+      return { status: r.status, body: { file: { mime: type.split(';')[0].trim(), name, size: buf.length, data_base64: buf.toString('base64') } } };
+    }
     const text = await r.text();
     if (text.length > MAX_BODY) return { status: r.status, body: text.slice(0, MAX_BODY), truncated: true };
     let parsed = text;

@@ -176,7 +176,9 @@ router.get('/', ah(async (req, res) => {
   const params = [];
   let where = '';
   if (req.query.status) { params.push(String(req.query.status).split(',')); where = `WHERE r.status = ANY($1)`; }
-  const { rows } = await pool.query(`${LIST} ${where} ORDER BY r.uploaded_at DESC LIMIT 300`, params);
+  // ?limit= up to 5000: Andrew's receipt library indexes every one (Dec 14, #462); the screen keeps the latest 300.
+  const limit = Math.min(Math.max(Number(req.query.limit) || 300, 1), 5000);
+  const { rows } = await pool.query(`${LIST} ${where} ORDER BY r.uploaded_at DESC LIMIT ${limit}`, params);
   res.json({ reader: readerEnabled(), upload_key_set: !!process.env.RECEIPT_UPLOAD_KEY, receipts: rows.map(shape) });
 }));
 
