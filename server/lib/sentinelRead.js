@@ -1430,10 +1430,12 @@ def({
 // The trading book (Nov 24): one row a structure (put credit spread, iron condor ...), open and staged, priced now.
 def({
   name: 'trading_book', mode: 'js', idType: 'text', summary: true,
-  usd: ['credit', 'debit', 'net', 'max_loss', 'max_gain', 'pnl_now', 'pnl_prev', 'close_cost', 'theta', 'account_usd', 'book_max_loss', 'cap_total', 'account_close', 'realized_since_set'],
-  description: "SUMMARY. Jake's Wealthsimple options book as the Trading book page shows it (lib/options/book.js): one row a structure (put or call credit spread, iron condor, debit spreads, single legs), open or staged (his plans; Money Hub never trades). symbol, sector, price (live) and day (its move); kind, label, expiry, contracts, credit or debit, max_loss, max_gain, breakevens; pnl_now and pnl_prev (at the previous close) by Black-Scholes at each leg's IV, 50% where none is known (iv_assumed); close_cost; dte; checks: his own management rules and caps in words (profit take, stop, through or near a sold strike, expiry, half-day, superficial-loss block). account_usd is the account size he set on the page. US$.",
+  usd: ['credit', 'debit', 'net', 'max_loss', 'max_gain', 'pnl_now', 'pnl_prev', 'close_cost', 'theta', 'account_usd', 'book_max_loss', 'cap_total', 'account_close', 'realized_since_set',
+    'cost_basis', 'market_value', 'pnl_day'],
+  description: "SUMMARY. Jake's Wealthsimple options book as the Trading book page shows it (lib/options/book.js): one row a structure (put or call credit spread, iron condor, debit spreads, single legs), open or staged (his plans; Money Hub never trades), from the positions on record and every position the trading journal's fills hold open (source journal: not in the last broker snapshot). symbol, sector, price (live) and day (its move); kind, label, expiry, contracts, credit or debit, max_loss, max_gain, breakevens; pnl_now and pnl_prev (at the previous close) by Black-Scholes at each leg's IV, 50% where none is known (iv_assumed); close_cost; dte; checks: his own management rules and caps in words (profit take, stop, through or near a sold strike, expiry, half-day, superficial-loss block). Stocks are rows of kind stock: shares, cost (a share), cost_basis, market_value, pnl_now, pnl_pct, pnl_day; no stop, no defined max loss (max_loss null, not in the caps), on_margin by his margin rule. account_usd is the account size he set on the page. Money US$ unless currency=CAD; prices, strikes and cost a share stay US$.",
   fields: ['id', 'symbol', 'sector', 'price', 'day', 'kind', 'label', 'core', 'expiry', 'contracts', 'credit', 'debit', 'net', 'max_loss', 'max_gain', 'breakevens', 'pnl_now', 'pnl_prev', 'close_cost', 'dte', 'staged', 'iv_assumed', 'checks', 'account_usd',
-    'delta', 'theta', 'book_max_loss', 'cap_total', 'cap_breaches', 'account_source', 'account_close', 'account_set_at', 'realized_since_set'],
+    'delta', 'theta', 'book_max_loss', 'cap_total', 'cap_breaches', 'account_source', 'account_close', 'account_set_at', 'realized_since_set',
+    'source', 'shares', 'cost', 'cost_basis', 'market_value', 'pnl_pct', 'pnl_day', 'max_loss_defined', 'no_stop', 'on_margin', 'opened_on'],
   search: ['symbol', 'kind'], date: 'expiry', filters: [],
   load: async () => {
     const { tradingBook, DEFAULTS } = await import('./options/book.js');
@@ -1446,15 +1448,23 @@ def({
     const sinceDay = setAt ? new Date(setAt).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : null;
     const realizedSince = sinceDay ? Math.round(Object.entries(acct.realizedByDay).filter(([d]) => d >= sinceDay).reduce((a, [, v]) => a + (Number(v) || 0), 0) * 100) / 100 : null;
     const account = { account_source: acct.close ? 'broker' : isSet ? 'set' : 'default', account_close: acct.close, account_set_at: setAt, realized_since_set: realizedSince };
-    return b.underlyings.flatMap((g) => g.structures.map((st, i) => ({
+    const book = { account_usd: b.settings.account_usd, book_max_loss: b.caps.total, cap_total: b.caps.caps.total, cap_breaches: b.caps.breaches.map((x) => `${x.cap}: ${x.what}`), ...account };
+    return [...b.underlyings.flatMap((g) => g.structures.map((st, i) => ({
       id: `${st.position_id}:${st.expiry}:${st.kind}:${i}`, symbol: g.symbol, sector: g.sector, price: g.price, day: g.day,
       kind: st.kind, label: st.label, core: st.core, expiry: st.expiry, contracts: st.contracts, credit: st.credit, debit: st.debit, net: st.net,
       max_loss: st.max_loss, max_gain: st.max_gain, breakevens: st.breakevens, pnl_now: st.pnl_now, pnl_prev: st.pnl_prev, close_cost: st.close_cost,
-      dte: st.dte, staged: st.staged, iv_assumed: st.iv_assumed, checks: st.checks.map((c) => `${c.level}: ${c.text}`), account_usd: b.settings.account_usd,
+      dte: st.dte, staged: st.staged, iv_assumed: st.iv_assumed, checks: st.checks.map((c) => `${c.level}: ${c.text}`), source: st.source,
       // Dec 3 (Vince's risk strip on Andrew's markets card): this structure's delta (share-equivalents) and theta (US$ a calendar day),
       // and the whole book's max loss against the 30%-of-account cap with the open book's cap breaches (the same on every row).
-      delta: st.delta ?? null, theta: st.theta ?? null, book_max_loss: b.caps.total, cap_total: b.caps.caps.total, cap_breaches: b.caps.breaches.map((x) => `${x.cap}: ${x.what}`), ...account,
-    })));
+      delta: st.delta ?? null, theta: st.theta ?? null, ...book,
+    }))),
+    // #477 (Dec 15): his stocks, one row each (kind stock): no stop, no defined max loss, margin by his rule; not in the caps.
+    ...(b.stocks || []).map((x) => ({
+      id: `stock:${x.symbol}`, symbol: x.symbol, sector: x.sector, price: x.price, day: x.day, kind: 'stock', label: 'Stock', core: false, expiry: null,
+      shares: x.shares, cost: x.cost, cost_basis: x.cost_basis, market_value: x.market_value, pnl_now: x.pnl_now, pnl_pct: x.pnl_pct, pnl_day: x.pnl_day,
+      max_loss: null, max_loss_defined: false, no_stop: true, on_margin: x.on_margin, staged: false, source: x.source, opened_on: x.opened_on,
+      checks: x.checks.map((c) => `${c.level}: ${c.text}`), ...book,
+    }))];
   },
 });
 

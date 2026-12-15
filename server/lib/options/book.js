@@ -7,8 +7,9 @@
 // volatility, 50% when none is known, said). Money Hub never trades: staged positions are his plans (status 'planned').
 import { pool, getSetting } from '../../db.js';
 import { days } from './market.js';
-import { daysTo, bsPrice, EARLY_CLOSES, isTradingDay, positionGreeks } from './strategy.js';
+import { daysTo, bsPrice, EARLY_CLOSES, isTradingDay, positionGreeks, cleanRules } from './strategy.js';
 import { toISODate } from '../dates.js';
+import { openPositions } from '../trading.js';
 
 const KEY = 'trading_book';
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -211,13 +212,82 @@ export function capCheck(groups, s = DEFAULTS, { withStaged = false } = {}) {
     by_underlying: Object.entries(bySym).map(([k, v]) => ({ symbol: k, used: r2(v) })), by_sector: Object.entries(bySector).map(([k, v]) => ({ sector: k, used: r2(v) })), breaches, counted: count };
 }
 
+const legKey = (l) => `${l.type}|${l.side}|${Number(l.strike)}|${l.expiry}`;
+/**
+ * The journal against the positions on record (pure). #480 (Dec 15): the book read only options_positions, which the broker
+ * snapshot fills, so a spread opened after the last snapshot (PLTR's Dec 31 170/165, opened Dec 14 after the 175/170 closed
+ * Dec 11) never reached the book, its max loss or the caps. held: positionsAt's lines; rows: the open positions on record.
+ * Returns { rows: one 'journal' position a stock with the option contracts the record doesn't hold (contract by contract, keyed
+ * by strike, type, side and expiry), stocks: the journal's stock lines on a symbol the record holds no shares of }.
+ */
+export function journalOnly(held = [], rows = []) {
+  const had = new Map();
+  for (const r of rows) for (const l of r.legs || []) {
+    const k = `${r.symbol}|${legKey(l)}`;
+    had.set(k, (had.get(k) || 0) + (Number(l.contracts) || 0));
+  }
+  const bySym = new Map();
+  for (const p of held.filter((x) => x.kind === 'option')) {
+    const leg = { type: p.opt_type, side: p.quantity < 0 ? 'short' : 'long', strike: Number(p.strike), expiry: p.expiry, premium: Number(p.entry) || 0, contracts: Math.abs(Math.round(p.quantity)), since: p.opened };
+    const k = `${p.symbol}|${legKey(leg)}`;
+    const have = had.get(k) || 0;
+    had.set(k, Math.max(0, have - leg.contracts));
+    const left = leg.contracts - have;
+    if (left <= 0) continue;
+    if (!bySym.has(p.symbol)) bySym.set(p.symbol, []);
+    bySym.get(p.symbol).push({ ...leg, contracts: left });
+  }
+  const sharesOn = new Set(rows.filter((r) => Number(r.shares) > 0).map((r) => r.symbol));
+  return {
+    rows: [...bySym].map(([symbol, legs]) => ({ id: `journal:${symbol}`, symbol, shares: 0, cost: 0, legs, status: 'open', source: 'journal' })),
+    stocks: held.filter((x) => x.kind === 'stock' && !sharesOn.has(x.symbol))
+      .map((x) => ({ symbol: x.symbol, shares: x.quantity, cost: x.entry, opened_on: x.opened, source: 'journal' })),
+  };
+}
+
+/**
+ * One stock holding priced, with what it is (pure). #477 (Dec 15): NVDA and AAPL, bought on margin Dec 11, were held but the
+ * book showed only option structures. Shares have no stop and no defined most-it-can-lose: said on every one, and margin when his
+ * rules buy on it. Money in US$; cost and price a share.
+ */
+export function stockLine(st, price, { day = null, marginPct = 100 } = {}) {
+  const shares = Number(st.shares); const cost = Number(st.cost);
+  const has = Number(price) > 0;
+  const basis = r2(shares * cost);
+  const onMargin = marginPct < 100;
+  const checks = [
+    { level: 'bad', rule: 'no_stop', text: 'No stop: nothing closes it if it falls.' },
+    { level: 'bad', rule: 'max_loss', text: `No defined max loss: ${shares < 0 ? 'a short stock can lose without limit' : 'the whole cost can go'}, and it isn't in the caps above.` },
+  ];
+  if (onMargin) checks.push({ level: 'warn', rule: 'margin', text: `Bought on margin (your rule: ${marginPct}% of the cost is yours, the rest borrowed): a fall comes out of your part first, and the broker can call for more.` });
+  if (st.source === 'journal') checks.push({ level: 'info', rule: 'journal', text: "From the trading journal's fills: not in the last broker snapshot." });
+  return {
+    symbol: st.symbol, shares, cost: Math.round(cost * 10000) / 10000, cost_basis: basis, opened_on: st.opened_on || null, source: st.source || 'manual', with_options: !!st.with_options,
+    price: has ? r2(price) : null, day, market_value: has ? r2(shares * price) : null, pnl_now: has ? r2((price - cost) * shares) : null,
+    pnl_pct: has && cost > 0 ? r2(((price - cost) / cost) * 100 * Math.sign(shares)) : null,
+    pnl_day: has && day?.change != null ? r2(Number(day.change) * shares) : null,
+    no_stop: true, max_loss: null, max_loss_defined: false, on_margin: onMargin, margin_pct: marginPct, checks,
+  };
+}
+
 /** The whole book, priced now. */
-export async function tradingBook(now = new Date()) {
+export async function tradingBook(now = new Date(), { held = null } = {}) {
   const s = await bookSettings();
-  const { rows } = await pool.query(`SELECT * FROM options_positions WHERE status IN ('open', 'planned') ORDER BY symbol, id`);
-  const live = rows.map((r) => ({ ...r, legs: (r.legs || []).filter((l) => daysTo(l.expiry, now) > 0) })).filter((r) => r.legs.length);
-  const dmap = await days([...new Set(live.map((r) => r.symbol))]).catch(() => new Map());
   const today = nyDay(now);
+  const { rows: recorded } = await pool.query(`SELECT * FROM options_positions WHERE status IN ('open', 'planned') ORDER BY symbol, id`);
+  // Every position the journal holds open, not only what the last broker snapshot held (#480).
+  const journal = journalOnly(held ?? await openPositions(today).catch(() => []), recorded.filter((r) => r.status === 'open'));
+  const rows = [...recorded, ...journal.rows];
+  const live = rows.map((r) => ({ ...r, legs: (r.legs || []).filter((l) => daysTo(l.expiry, now) > 0) })).filter((r) => r.legs.length);
+  // His stocks (#477): shares held on record and in the journal, their own section.
+  const stockRows = [...recorded.filter((r) => r.status === 'open' && Number(r.shares) > 0)
+    .map((r) => ({ symbol: r.symbol, shares: Number(r.shares), cost: Number(r.cost), opened_on: toISODate(r.opened_on), source: r.source || 'manual', with_options: (r.legs || []).length > 0 })), ...journal.stocks];
+  const dmap = await days([...new Set([...live.map((r) => r.symbol), ...stockRows.map((x) => x.symbol)])]).catch(() => new Map());
+  const marginPct = cleanRules(await getSetting('covered_call_rules', {}).catch(() => ({}))).margin_pct;
+  const stocks = stockRows.map((x) => {
+    const d = dmap.get(x.symbol);
+    return { ...stockLine(x, d?.quote?.price ?? null, { day: d ? { change: d.quote.change, change_pct: d.quote.change_pct, as_of: d.quote.as_of } : null, marginPct }), sector: sectorOf(x.symbol, s) };
+  });
   const groups = new Map();
   for (const r of live) {
     const d = dmap.get(r.symbol);
@@ -243,6 +313,7 @@ export async function tradingBook(now = new Date()) {
     const b = block.find((x) => x.symbol === g.symbol);
     if (b) for (const st of g.structures) st.checks.push({ level: 'bad', rule: 'superficial', text: `${g.symbol} is blocked until ${b.until} (${b.why || 'superficial loss'}).` });
     if (g.shares) for (const st of g.structures) st.checks.push({ level: 'info', rule: 'shares', text: `${g.shares} shares held with it: the payoff here is the options alone.` });
+    for (const st of g.structures) if (st.source === 'journal') st.checks.push({ level: 'info', rule: 'journal', text: "From the trading journal's fills: not in the last broker snapshot." });
   }
   list.sort((a, b) => rank(a) - rank(b) || (a.structures.map((x) => x.expiry).sort()[0] || '').localeCompare(b.structures.map((x) => x.expiry).sort()[0] || ''));
   const open = capCheck(list, s); const withStaged = capCheck(list, s, { withStaged: true });
@@ -251,6 +322,9 @@ export async function tradingBook(now = new Date()) {
   return {
     as_of: now.toISOString(), today, settings: s, sectors_known: DEFAULT_SECTORS,
     underlyings: list,
+    stocks,
+    stock_totals: { count: stocks.length, cost_basis: r2(stocks.reduce((t, x) => t + x.cost_basis, 0)), market_value: stocks.every((x) => x.market_value != null) ? r2(stocks.reduce((t, x) => t + x.market_value, 0)) : null,
+      pnl_now: stocks.every((x) => x.pnl_now != null) ? r2(stocks.reduce((t, x) => t + x.pnl_now, 0)) : null },
     totals: { credit: sum('credit'), debit: sum('debit'), max_loss: sum('max_loss'), pnl_now: sum('pnl_now'), delta: sum('delta'), theta: sum('theta'), structures: list.flatMap((g) => g.structures).filter((x) => !x.staged).length,
       staged: list.flatMap((g) => g.structures).filter((x) => x.staged).length },
     caps: open, caps_with_staged: withStaged,

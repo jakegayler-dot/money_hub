@@ -162,6 +162,7 @@ function DayPanel({ d }) {
                 <td className={`r dk-mono ${tone(p.unrealized)}`}>{pnl(p.unrealized)}</td></tr>
             ))}</tbody>
           </table></div>
+          {d.positions.some((p) => p.mark == null) && <div className="dk-faint">From the journal's fills. A line with no mark has no price for that close (the bot didn't send one), so no P&amp;L is shown for it.</div>}
         </div>
       )}
     </section>

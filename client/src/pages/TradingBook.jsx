@@ -103,6 +103,7 @@ export default function TradingBook() {
 
       {groups.map((g) => <Underlying key={g.symbol} g={g} sim={simPrice(g)} setSim={(v) => setPx((p) => ({ ...p, [g.symbol]: v }))} at={at} now={now} half={half} />)}
       {!groups.length && <div className="tb-card tb-muted">No open positions{!staged && b.totals.staged ? ' (staged ones are hidden)' : ''}.</div>}
+      {b.stocks?.length > 0 && <Stocks list={b.stocks} tot={b.stock_totals} />}
 
       <Caps caps={caps} settings={b.settings} staged={staged} />
       {showSet && <Settings b={b} onSaved={(d) => setB(d)} />}
@@ -246,7 +247,44 @@ function StructureRow({ s, price, sp, at, now, half }) {
     </div>
   );
 }
-const Fig = ({ k, v, cls = '' }) => <div className="tb-fig"><div className="tb-fig-k">{k}</div><div className={`tb-fig-v tb-mono ${cls}`}>{v}</div></div>;
+// His stocks (#477, Dec 15): shares held outright, their own section. No stop and no defined max loss, so they're outside the caps
+// above; margin as his rules buy. Cost and price a share in US$ (the quote); the money in the toggle's currency.
+function Stocks({ list, tot }) {
+  return (
+    <section className="tb-card">
+      <div className="tb-top">
+        <div>
+          <div className="tb-h2">Stocks</div>
+          <div className="tb-small tb-muted">Shares held outright. No stop and no defined max loss, so they aren't in the caps below.</div>
+        </div>
+        <div className="tb-und-pnl">
+          <div className="tb-small tb-muted">Cost <b className="tb-mono">{cad(tot.cost_basis)}</b>{tot.market_value != null && <> · worth <b className="tb-mono">{cad(tot.market_value)}</b></>}</div>
+          <div className="tb-small tb-muted">P&amp;L <b className={`tb-mono ${sgn(tot.pnl_now)}`}>{money(tot.pnl_now)}</b></div>
+        </div>
+      </div>
+      <div className="tb-rows">
+        {list.map((x) => (
+          <div key={x.symbol} className="tb-row">
+            <div className="tb-row-main">
+              <div className="tb-row-name"><b>{x.symbol}</b> <span className="tb-chip">{x.sector}</span>
+                <div className="tb-small tb-muted">{x.shares} shares at {usd(x.cost, 2)}{x.opened_on ? ` · since ${day(x.opened_on)}` : ''}{x.with_options ? ' · options on it above' : ''}</div>
+              </div>
+              <Fig k="Cost" v={cad(x.cost_basis)} />
+              <Fig k="Last" v={x.price == null ? '—' : usd(x.price, 2)} />
+              <Fig k="Worth" v={x.market_value == null ? '—' : cad(x.market_value)} />
+              <Fig k="P&L" v={money(x.pnl_now)} cls={sgn(x.pnl_now)} />
+              <Fig k="Today" v={money(x.pnl_day)} cls={sgn(x.pnl_day)} />
+              <Fig k="Max loss" v="Not defined" cls="tb-neg" />
+            </div>
+            {x.checks?.length > 0 && <div className="tb-checks">{x.checks.map((c, i) => <span key={i} className={`tb-check-chip tb-${c.level}`}>{c.text}</span>)}</div>}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const Fig = ({ k, v, cls = '' }) =><div className="tb-fig"><div className="tb-fig-k">{k}</div><div className={`tb-fig-v tb-mono ${cls}`}>{v}</div></div>;
 
 function Caps({ caps, settings, staged }) {
   const bar = (label, used, limit) => {

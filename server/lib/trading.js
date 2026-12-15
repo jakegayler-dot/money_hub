@@ -9,7 +9,8 @@
 // day's realized P&L (on the day of the closing fill), the change in unrealized at each close, and the stats by setup,
 // structure, stock and holding time. Money in US$, as the account is.
 import { pool } from '../db.js';
-import { parseOcc } from './options/market.js';
+import { parseOcc, history } from './options/market.js';
+import { usdCad, convert } from './options/fx.js';
 import { toISODate } from './dates.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -220,6 +221,56 @@ export function roundTrips(fills, asOf = nyDate(new Date())) {
   return { trades, realizedByDay };
 }
 
+/**
+ * What was held at a day's close, from the journal's fills (pure). #477/#480 (Dec 15, Jake to Vince: "So fix it"): the day view
+ * showed positions: [] for Dec 11 and Dec 14 because it only ever read the bot's close (trade_days), which never came, while the
+ * same day's opened[] listed NVDA, AAPL and two spreads still open. Each stock or contract is followed from flat through the fills
+ * up to that day, lots first in first out, as roundTrips does; a closing fill with nothing open (opened before the journal) is left
+ * out; an option past its expiry is gone (one expiring that day was held into the close). Each contract is its own line, keyed by
+ * strike, type and expiry, so a spread closed earlier on the same stock never hides a new one.
+ * Returns [{ key, symbol, kind, opt_type, strike, expiry, direction, quantity (negative = sold), entry (a share, US$), opened }].
+ */
+export function positionsAt(fills, date) {
+  const sorted = fills.filter((f) => f.trade_date <= date)
+    .sort((a, b) => String(a.filled_at).localeCompare(String(b.filled_at)) || (a.id || 0) - (b.id || 0));
+  const books = new Map(); // key → { f, pos (signed), lots: [{ qty, price }], opened }
+  for (const f of sorted) {
+    const key = keyOf(f);
+    let b = books.get(key);
+    if (!b) { b = { f, pos: 0, lots: [], opened: null }; books.set(key, b); }
+    const q = f.side === 'buy' ? Number(f.quantity) : -Number(f.quantity);
+    if (b.pos === 0 && f.effect === 'close') continue;
+    let left = q;
+    if (b.pos !== 0 && Math.sign(left) !== Math.sign(b.pos)) {
+      const dir = Math.sign(b.pos);
+      while (left !== 0 && b.lots.length) {
+        const lot = b.lots[0];
+        const take = Math.min(Math.abs(left), lot.qty);
+        lot.qty -= take;
+        if (lot.qty <= 1e-9) b.lots.shift();
+        left += dir * take;
+        b.pos -= dir * take;
+      }
+      if (Math.abs(b.pos) < 1e-9) { b.pos = 0; b.lots = []; b.opened = null; }
+    }
+    if (left !== 0) {
+      if (b.pos === 0) { b.opened = f.trade_date; b.f = f; }
+      b.lots.push({ qty: Math.abs(left), price: Number(f.price) });
+      b.pos += left;
+    }
+  }
+  const out = [];
+  for (const [key, b] of books) {
+    if (!b.pos || (b.f.kind === 'option' && b.f.expiry < date)) continue;
+    const qty = b.lots.reduce((t, l) => t + l.qty, 0);
+    const entry = qty ? b.lots.reduce((t, l) => t + l.qty * l.price, 0) / qty : null;
+    out.push({ key, symbol: b.f.symbol, kind: b.f.kind, opt_type: b.f.opt_type, strike: b.f.strike == null ? null : Number(b.f.strike), expiry: b.f.expiry,
+      direction: b.pos > 0 ? 'long' : 'short', quantity: b.pos, entry: entry == null ? null : Math.round(entry * 10000) / 10000, opened: b.opened });
+  }
+  return out.sort((a, b) => a.symbol.localeCompare(b.symbol) || (a.kind === b.kind ? 0 : a.kind === 'stock' ? -1 : 1) || String(a.expiry).localeCompare(String(b.expiry))
+    || (a.strike || 0) - (b.strike || 0));
+}
+
 export const structureOf = (t) => (t.kind === 'stock' ? (t.direction === 'long' ? 'Stock' : 'Short stock')
   : `${t.direction === 'long' ? 'Long' : 'Short'} ${t.opt_type}`);
 const holdBucket = (d) => (d == null ? null : d === 0 ? 'Same day' : d <= 7 ? '1–7 days' : d <= 30 ? '8–30 days' : 'Over 30 days');
@@ -368,17 +419,72 @@ export async function calendar(month) {
   };
 }
 
-/** One day: its P&L, fills, the trades opened and closed, the close, and the judgement. */
-export async function dayView(date) {
+/** A stock's close on a day (Yahoo's daily closes; today's is the price so far), or null. */
+export async function stockClose(symbol, date) {
+  const back = (Date.now() - Date.parse(`${date}T12:00:00Z`)) / 864e5 > 80 ? 260 : 60;
+  const bar = (await history(symbol, back)).find((x) => x.date === date);
+  return bar ? bar.close : null;
+}
+const ledgerValue = async (date) => {
+  const { wealthsimpleLedger } = await import('./options/wsLedger.js');
+  return (await wealthsimpleLedger()).days?.find((x) => x.date === date)?.value ?? null;
+};
+
+/** Every position still open now, from the journal's fills (the trading book's own check on the broker snapshot, #480). */
+export async function openPositions(date = nyDate(new Date())) {
+  const { rows } = await pool.query(`SELECT ${FILL_COLS} FROM trade_fills ORDER BY filled_at, id`);
+  return positionsAt(rows.map(shapeFill), date);
+}
+
+/**
+ * One day: its P&L, fills, the trades opened and closed, what was held at the close, and the judgement. The positions are the
+ * journal's own (positionsAt, #477), each with the bot's mark at the close when it sent one, else a stock's daily close; an option
+ * with no mark has no price and no P&L (never modelled here). The day's open P&L is the bot's figure, else the sum of the lines
+ * when every one has a price. The account value is the bot's, else the Wealthsimple ledger's for that day (#398's plain ledger).
+ * Money in US$ as the account is, with the C$ beside it at the app's one rate (#411).
+ */
+export async function dayView(date, { closeOf = stockClose, ledger = ledgerValue, fx = () => usdCad({ keep: false }) } = {}) {
   if (!ISO.test(String(date || ''))) throw bad('date: YYYY-MM-DD');
   const { fills, days, trades, daily } = await load();
   const d = days.find((x) => x.day === date);
+  const eod = Array.isArray(d?.positions) ? d.positions : [];
+  const positions = [];
+  for (const p of positionsAt(fills, date)) {
+    const e = eod.find((x) => keyOf(x) === p.key);
+    let mark = e?.mark ?? null;
+    let src = mark != null ? 'close' : null;
+    if (mark == null && p.kind === 'stock') {
+      mark = await Promise.resolve().then(() => closeOf(p.symbol, date)).catch(() => null);
+      if (mark != null) src = 'daily_close';
+    }
+    const u = e?.unrealized ?? (mark != null && p.entry != null ? r2((mark - p.entry) * p.quantity * mult(p.kind)) : null);
+    positions.push({ ...p, avg_cost: p.entry, mark: mark == null ? null : Number(mark), price_source: src, unrealized: u, market_value: e?.market_value ?? null, source: 'journal' });
+  }
+  // A line at the bot's close the journal doesn't hold (opened before the journal began) is kept as the bot sent it.
+  for (const e of eod) if (!positions.some((p) => p.key === keyOf(e))) positions.push({ ...e, key: keyOf(e), price_source: e.mark != null ? 'close' : null, source: 'close' });
+  const base = daily[date] || { realized: 0, unrealized: null, unrealized_change: null, pnl: 0, account_value: null };
+  let unrealized = base.unrealized;
+  let unrealizedSource = unrealized != null ? 'close' : null;
+  if (unrealized == null && positions.length && positions.every((p) => p.unrealized != null)) {
+    unrealized = r2(positions.reduce((t, p) => t + p.unrealized, 0));
+    unrealizedSource = 'positions';
+  }
+  let account = base.account_value ?? null;
+  let accountSource = account != null ? 'close' : null;
+  if (account == null) {
+    account = await Promise.resolve().then(() => ledger(date)).catch(() => null);
+    if (account != null) accountSource = 'ledger';
+  }
+  const rate = Number((await Promise.resolve().then(fx).catch(() => null))?.rate) || null;
+  const cad = (n) => (rate ? convert(n, 'USD', 'CAD', rate) : null);
   return {
-    date, ...(daily[date] || { realized: 0, unrealized: null, unrealized_change: null, pnl: 0 }),
+    date, ...base, unrealized, unrealized_source: unrealizedSource, account_value: account, account_value_source: accountSource,
     fills: fills.filter((f) => f.trade_date === date),
     closed: trades.filter((t) => t.close_date === date),
     opened: trades.filter((t) => t.open_date === date && t.close_date !== date),
-    positions: d?.positions || [],
+    positions: positions.map((p) => ({ ...p, unrealized_cad: cad(p.unrealized) })),
+    currency: 'USD', usd_cad: rate,
+    cad: rate ? { realized: cad(base.realized), unrealized: cad(unrealized), pnl: cad(base.pnl), account_value: cad(account) } : null,
     judgement: d?.judgement ? { text: d.judgement, grade: d.grade, by: d.judged_by, at: d.judged_at } : null,
   };
 }
