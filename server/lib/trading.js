@@ -326,7 +326,7 @@ export function dailyPnl(realizedByDay, closes) {
 }
 
 // ---------- the database ----------
-const FILL_COLS = 'id, fill_id, filled_at, trade_date, symbol, kind, opt_type, strike, expiry, side, quantity, price, fees, effect, realized, account, why, setup, why_by, why_at';
+const FILL_COLS = 'id, fill_id, filled_at, trade_date, symbol, kind, opt_type, strike, expiry, side, quantity, price, fees, effect, realized, account, why, setup, why_by, why_at, sent_by, void_reason, voided_by, voided_at';
 const shapeFill = (r) => ({ ...r, filled_at: new Date(r.filled_at).toISOString(), trade_date: toISODate(r.trade_date), expiry: r.expiry ? toISODate(r.expiry) : null,
   strike: r.strike == null ? null : Number(r.strike), quantity: Number(r.quantity), price: Number(r.price), fees: Number(r.fees), realized: r.realized == null ? null : Number(r.realized) });
 const shapeDay = (r) => ({ day: toISODate(r.day), unrealized: r.unrealized == null ? null : Number(r.unrealized), account_value: r.account_value == null ? null : Number(r.account_value),
@@ -390,15 +390,55 @@ export async function setJudgement(body = {}) {
   return { date: day, grade, by };
 }
 
+/**
+ * Fills that may be one execution sent twice (pure). #499 (Dec 16): the UBER Dec 31 65/66 call spread stayed open after both legs
+ * were closed Dec 15 (2 contracts each), because the journal held more opening contracts than he traded; the spread was entered by
+ * hand from the broker's email (Dec 10, #410) and the bot can post the same email under its own ids. Same contract, side, quantity,
+ * price, effect and day under different ids: flagged, never merged or dropped here (two real fills can look alike), for Vince or
+ * Andrew to set one aside. Returns [{ key, side, quantity, price, trade_date, fills: [{ id, fill_id, filled_at, sent_by }] }].
+ */
+export function likelyDuplicates(fills) {
+  const groups = new Map();
+  for (const f of fills) {
+    const k = [keyOf(f), f.side, Number(f.quantity), Number(f.price), f.effect || '', f.trade_date].join('|');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(f);
+  }
+  return [...groups.values()].filter((g) => new Set(g.map((f) => f.fill_id)).size > 1).map((g) => ({
+    key: keyOf(g[0]), side: g[0].side, quantity: Number(g[0].quantity), price: Number(g[0].price), trade_date: g[0].trade_date,
+    fills: g.map((f) => ({ id: f.id ?? null, fill_id: f.fill_id, filled_at: f.filled_at, sent_by: f.sent_by ?? null })),
+  }));
+}
+
+/**
+ * Set a fill aside, or put it back (#499): { fill_id | id, reason, by } or { fill_id | id, restore: true, by }. The row is kept
+ * whole; a fill set aside is left out of the round trips, positions, P&L and the book until it is put back. A fill sent again with
+ * the same id stays as it was set.
+ */
+export async function setAside(body = {}) {
+  const restore = body.restore === true || body.restore === 'true';
+  const reason = String(body.reason || '').trim();
+  if (!restore && !reason) throw bad('reason: why this fill is set aside, e.g. "the Dec 10 UBER 65 call entered twice: same as fill 1a2b:0"');
+  const by = String(body.by || '').trim().slice(0, 60) || null;
+  const { rows: [r] } = await pool.query(
+    `UPDATE trade_fills SET void_reason = $3, voided_by = $4, voided_at = CASE WHEN $3::text IS NULL THEN NULL ELSE now() END
+     WHERE ($1::text IS NOT NULL AND fill_id = $1) OR ($2::int IS NOT NULL AND id = $2) RETURNING ${FILL_COLS}`,
+    [body.fill_id != null ? String(body.fill_id) : null, Number.isInteger(Number(body.id)) && body.id != null ? Number(body.id) : null,
+      restore ? null : reason.slice(0, 1000), restore ? null : by]);
+  if (!r) throw Object.assign(new Error('No such fill: give the fill_id the bot sent (or the journal\'s id)'), { status: 404 });
+  return shapeFill(r);
+}
+
 async function load() {
   const [{ rows: f }, { rows: d }] = await Promise.all([
     pool.query(`SELECT ${FILL_COLS} FROM trade_fills ORDER BY filled_at, id`),
     pool.query('SELECT * FROM trade_days ORDER BY day'),
   ]);
-  const fills = f.map(shapeFill);
+  const all = f.map(shapeFill);
+  const fills = all.filter((x) => !x.void_reason);
   const days = d.map(shapeDay);
   const { trades, realizedByDay } = roundTrips(fills);
-  return { fills, days, trades, daily: dailyPnl(realizedByDay, days) };
+  return { fills, setAsideFills: all.filter((x) => x.void_reason), days, trades, daily: dailyPnl(realizedByDay, days) };
 }
 
 /** A month of days for the calendar: { month, days: [...], totals }. */
@@ -432,7 +472,7 @@ const ledgerValue = async (date) => {
 
 /** Every position still open now, from the journal's fills (the trading book's own check on the broker snapshot, #480). */
 export async function openPositions(date = nyDate(new Date())) {
-  const { rows } = await pool.query(`SELECT ${FILL_COLS} FROM trade_fills ORDER BY filled_at, id`);
+  const { rows } = await pool.query(`SELECT ${FILL_COLS} FROM trade_fills WHERE void_reason IS NULL ORDER BY filled_at, id`);
   return positionsAt(rows.map(shapeFill), date);
 }
 
@@ -445,7 +485,7 @@ export async function openPositions(date = nyDate(new Date())) {
  */
 export async function dayView(date, { closeOf = stockClose, ledger = ledgerValue, fx = () => usdCad({ keep: false }) } = {}) {
   if (!ISO.test(String(date || ''))) throw bad('date: YYYY-MM-DD');
-  const { fills, days, trades, daily } = await load();
+  const { fills, setAsideFills, days, trades, daily } = await load();
   const d = days.find((x) => x.day === date);
   const eod = Array.isArray(d?.positions) ? d.positions : [];
   const positions = [];
@@ -480,6 +520,9 @@ export async function dayView(date, { closeOf = stockClose, ledger = ledgerValue
   return {
     date, ...base, unrealized, unrealized_source: unrealizedSource, account_value: account, account_value_source: accountSource,
     fills: fills.filter((f) => f.trade_date === date),
+    set_aside: setAsideFills.filter((f) => f.trade_date === date),
+    // Same fill twice under two ids, on this day or on the opening day of a position still held at its close (#499)
+    possible_duplicates: likelyDuplicates(fills).filter((g) => g.trade_date === date || positions.some((p) => p.key === g.key && p.source === 'journal')),
     closed: trades.filter((t) => t.close_date === date),
     opened: trades.filter((t) => t.open_date === date && t.close_date !== date),
     positions: positions.map((p) => ({ ...p, unrealized_cad: cad(p.unrealized) })),
@@ -493,7 +536,7 @@ export async function dayView(date, { closeOf = stockClose, ledger = ledgerValue
 export async function journal({ from = null, to = null } = {}) {
   from = ISO.test(String(from || '')) ? from : null;
   to = ISO.test(String(to || '')) ? to : null;
-  const { trades, days } = await load();
+  const { fills, trades, days } = await load();
   const inRange = (t) => (t.status !== 'closed' || ((!from || t.close_date >= from) && (!to || t.close_date <= to)));
   const ts = trades.filter(inRange);
   const closed = ts.filter((t) => t.status === 'closed').sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));
@@ -505,6 +548,7 @@ export async function journal({ from = null, to = null } = {}) {
     by_hold: groupStats(ts, (t) => holdBucket(t.hold_days)),
     closed, open: ts.filter((t) => t.status === 'open'),
     unexplained: trades.filter((t) => !t.why && !t.unmatched).map((t) => ({ key: t.key, open_date: t.open_date, fill_id: t.why_fill_id })),
+    possible_duplicates: likelyDuplicates(fills),
     judgements: days.filter((d) => d.judgement && (!from || d.day >= from) && (!to || d.day <= to)).reverse()
       .map((d) => ({ date: d.day, text: d.judgement, grade: d.grade, by: d.judged_by })),
   };

@@ -6,10 +6,13 @@
 //   POST /api/trading/judgement { date, judgement, grade?, by }     Moretti: the day judged
 //   POST /api/trading/fills     { fills: [...], by }                a real fill from a broker email the bot missed
 //                                (Andrew or Vince through the general bridge, which can't reach /api/sentinel; Dec 10, #410)
+//   POST /api/trading/set-aside { fill_id | id, reason, by } or { fill_id | id, restore: true }   a fill sent twice under
+//                                two ids left out of positions and P&L (kept, never deleted; #499). The day and the journal
+//                                list possible_duplicates to find it.
 // The Grok bot's fills and closes come in through /api/sentinel/actions/trading/* (its own key).
 import { Router } from 'express';
 import { ah } from '../lib/asyncHandler.js';
-import { calendar, dayView, journal, setWhy, setJudgement, saveFills } from '../lib/trading.js';
+import { calendar, dayView, journal, setWhy, setJudgement, saveFills, setAside } from '../lib/trading.js';
 
 const router = Router();
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -28,6 +31,11 @@ router.post('/fills', ah(async (req, res) => {
   const body = req.body || {};
   const by = String(body.by || '').trim().slice(0, 60) || 'Andrew';
   try { res.json(await saveFills(body, { by })); } catch (e) { fail(res, e); }
+}));
+// #499 (Dec 16): one fill sent twice under two ids kept a closed spread open. Kept, never deleted; put back with restore: true.
+router.post('/set-aside', ah(async (req, res) => {
+  const body = req.body || {};
+  try { res.json(await setAside({ ...body, by: String(body.by || '').trim().slice(0, 60) || 'Andrew' })); } catch (e) { fail(res, e); }
 }));
 
 export default router;

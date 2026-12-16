@@ -1954,6 +1954,11 @@ CREATE TABLE IF NOT EXISTS trade_fills (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS trade_fills_date ON trade_fills (trade_date);
+-- #499 (Dec 16): a fill set aside (one execution sent twice under two ids) is kept, never deleted, and left out of every
+-- position and P&L until it is put back (lib/trading.js setAside).
+ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS void_reason TEXT;
+ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS voided_by TEXT;
+ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS voided_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS trade_days (
   day           DATE PRIMARY KEY,
   unrealized    NUMERIC(14,2),                -- open P&L at the close

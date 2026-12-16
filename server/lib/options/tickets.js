@@ -289,7 +289,7 @@ export async function settleAll(now = new Date(), deps = {}) {
   await pool.query(`UPDATE spread_tickets SET status = 'expired' WHERE status = 'proposed' AND trade_day < $1`, [today]);
   const { rows: approved } = await pool.query(`SELECT * FROM spread_tickets WHERE status = 'approved'`);
   for (const t of approved) {
-    const { rows: fills } = await pool.query(`SELECT * FROM trade_fills WHERE trade_date >= $1 AND symbol = $2 AND kind = 'option'`, [t.trade_day, t.symbol]);
+    const { rows: fills } = await pool.query(`SELECT * FROM trade_fills WHERE trade_date >= $1 AND symbol = $2 AND kind = 'option' AND void_reason IS NULL`, [t.trade_day, t.symbol]);
     const net = matchFills({ ...t, expiry: toDay(t.expiry) }, fills);
     if (net != null) await pool.query(`UPDATE spread_tickets SET status = 'filled', filled_at = now(), fill_price = $2 WHERE id = $1`, [t.id, net]);
     else if (toDay(t.trade_day) < today) await pool.query(`UPDATE spread_tickets SET status = 'expired' WHERE id = $1`, [t.id]); // not placed that day

@@ -180,7 +180,7 @@ export async function fillFromFills(db = pool, { fetchImpl = fetch, history = nu
   if (!accountId) return { account_id: null, days: 0 };
   const mv = await mvEntries(db, accountId);
   const latest = mv.at(-1).date;
-  const { rows: fills } = await db.query('SELECT trade_date, symbol, kind, opt_type, strike, expiry, side, quantity, price FROM trade_fills ORDER BY filled_at, id');
+  const { rows: fills } = await db.query('SELECT trade_date, symbol, kind, opt_type, strike, expiry, side, quantity, price FROM trade_fills WHERE void_reason IS NULL ORDER BY filled_at, id');
   if (!fills.length) return { account_id: accountId, days: 0 };
   const start = fills.map((f) => toISODate(f.trade_date)).sort()[0];
   const dates = [];
