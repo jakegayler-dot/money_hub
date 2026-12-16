@@ -488,6 +488,39 @@ export async function attachReceipt(receiptId, txId, client = pool, { extra = fa
   }
 }
 
+/**
+ * A receipt put on a bill by hand (Dec 16, #504: the tax agent had 22
+ * unmatched receipts and no way to say which bill each one was for). It
+ * becomes that bill's document: its party is the bill's vendor (what was
+ * read is kept as party_read), and it's an invoice for the bill. A paid bill
+ * takes it straight onto its payment (matched, even beside another document);
+ * an unpaid one holds it (billed) until it's paid, as a photo added on the
+ * Bills tab does. Nothing on the bill itself changes.
+ */
+export async function attachReceiptToBill(receiptId, billId, client = pool) {
+  const { rows: [rc] } = await client.query('SELECT * FROM receipts WHERE id = $1', [receiptId]);
+  if (!rc) throw Object.assign(new Error('Receipt not found.'), { status: 404 });
+  const { rows: [bill] } = await client.query(
+    'SELECT b.*, p.name AS payee_name FROM bills b LEFT JOIN payees p ON p.id = b.payee_id WHERE b.id = $1', [billId]);
+  if (!bill) throw Object.assign(new Error('Bill not found.'), { status: 404 });
+  const ex = { ...(rc.extracted || {}), is_receipt: true };
+  const vendor = bill.payee_name || bill.name;
+  if (ex.party && ex.party !== vendor && !ex.party_read) ex.party_read = ex.party;
+  ex.party = vendor;
+  ex.doc_type = 'invoice';
+  if (ex.total == null) ex.total = Number(bill.amount);
+  if (!ex.date) ex.date = toISODate(bill.received_date || bill.due_date);
+  await client.query(
+    `UPDATE receipts SET bill_id = $2, extracted = $3, status = 'billed', candidates = NULL, error = NULL,
+                         transaction_id = NULL, matched_at = NULL WHERE id = $1`,
+    [receiptId, billId, ex]);
+  if (bill.status === 'paid' && bill.linked_transaction_id) {
+    await attachReceipt(receiptId, bill.linked_transaction_id, client, { extra: true });
+    return { status: 'matched', bill_id: billId, transaction_id: bill.linked_transaction_id };
+  }
+  return { status: 'billed', bill_id: billId, transaction_id: null };
+}
+
 async function categoryByName(client, name, kind) {
   if (!name) return null;
   const leaf = String(name).split('›').pop().trim().toLowerCase();

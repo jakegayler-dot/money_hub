@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { pool } from '../db.js';
 import { ah } from '../lib/asyncHandler.js';
 import { isAuthorized } from '../lib/appAuth.js';
-import { processReceipt, matchReceipt, attachReceipt, readAndAttach, readerEnabled, extract } from '../lib/receipts.js';
+import { processReceipt, matchReceipt, attachReceipt, attachReceiptToBill, readAndAttach, readerEnabled, extract } from '../lib/receipts.js';
 import { toISODate } from '../lib/dates.js';
 
 // Upload is mounted before the sign-in guard so the iPhone Shortcut can
@@ -235,7 +235,7 @@ router.post('/:id/read-items', ah(async (req, res) => {
 }));
 
 // Correct what was read (or type it in when there's no reader), then match again.
-router.patch('/:id', ah(async (req, res) => {
+const patchReceipt = ah(async (req, res) => {
   const { rows: [r] } = await pool.query('SELECT * FROM receipts WHERE id = $1', [req.params.id]);
   if (!r) return res.status(404).json({ error: 'not found' });
   const ex = { ...(r.extracted || {}), is_receipt: true };
@@ -247,13 +247,17 @@ router.patch('/:id', ah(async (req, res) => {
   if (!['receipt', 'invoice', 'sales_ticket'].includes(ex.doc_type)) ex.doc_type = 'receipt';
   const status = r.status === 'matched' ? 'matched' : 'unmatched';
   await pool.query('UPDATE receipts SET extracted = $2, status = $3, error = NULL WHERE id = $1', [r.id, ex, status]);
-  if (status !== 'matched') await matchReceipt(r.id);
+  // { bill_id } or { transaction_id } in the body attaches it (#504: PATCH {bill_id} answered 200 and changed nothing).
+  if (req.body.bill_id || req.body.transaction_id) await attachBy(r.id, req.body);
+  else if (status !== 'matched') await matchReceipt(r.id);
   // Its grocery lines follow the receipt (Jake, 2026-10-24: a fixed date didn't reach the Groceries page).
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(ex.date || ''))) await pool.query('UPDATE grocery_items SET date = $2 WHERE receipt_id = $1', [r.id, ex.date]);
   if (ex.party) await pool.query('UPDATE grocery_items SET store = $2 WHERE receipt_id = $1', [r.id, storeName(ex.party)]);
   const { rows } = await pool.query(`${LIST} WHERE r.id = $1`, [r.id]);
   res.json(shape(rows[0]));
-}));
+});
+router.patch('/:id', patchReceipt);
+router.put('/:id', patchReceipt);
 
 // Transactions this receipt could belong to, for attaching by hand.
 router.get('/:id/suggest', ah(async (req, res) => {
@@ -273,9 +277,22 @@ router.get('/:id/suggest', ah(async (req, res) => {
   res.json(rows.map((t) => ({ ...t, date: toISODate(t.date), amount: Number(t.amount) })));
 }));
 
-router.post('/:id/attach', ah(async (req, res) => {
-  await attachReceipt(Number(req.params.id), Number(req.body?.transaction_id));
-  res.json({ ok: true });
+// Puts a receipt on a transaction ({ transaction_id }) or a bill ({ bill_id }) by hand.
+// On a bill it takes the bill's vendor and goes onto the bill's payment once it's paid (#504).
+async function attachBy(id, body = {}) {
+  const billId = Number(body.bill_id) || null;
+  const txId = Number(body.transaction_id) || null;
+  if (billId && txId) throw Object.assign(new Error('Send bill_id or transaction_id, not both.'), { status: 400 });
+  if (billId) return attachReceiptToBill(id, billId);
+  if (txId) { await attachReceipt(id, txId); return { status: 'matched', transaction_id: txId }; }
+  throw Object.assign(new Error('Send { bill_id } or { transaction_id } to attach the receipt to.'), { status: 400 });
+}
+
+// /match and /link are the other names an agent reached for: the same attach.
+router.post(['/:id/attach', '/:id/match', '/:id/link'], ah(async (req, res) => {
+  const done = await attachBy(Number(req.params.id), req.body || {});
+  const { rows } = await pool.query(`${LIST} WHERE r.id = $1`, [req.params.id]);
+  res.json({ ok: true, ...done, receipt: rows[0] ? shape(rows[0]) : null });
 }));
 
 router.post('/:id/detach', ah(async (req, res) => {
