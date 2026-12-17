@@ -1365,6 +1365,126 @@ export async function reorderLoanPayments(withTx) {
   return fixed;
 }
 
+/**
+ * A loan's schedule is about to be rebuilt from new terms (#515: the links
+ * used to go with the old rows, and the payments came back as unpaid and
+ * overdue). Every ledger entry that paid one of its payments is taken off
+ * first, keeping the owners set on its pieces, so putBackLoanLinks can put
+ * it back on the new schedule. Returns the links and how many paid rows had
+ * no entry (paid outside the app: those can't be put back).
+ */
+export async function takeOffLoanLinks(client, loanId) {
+  const { rows } = await client.query(
+    `SELECT lp.id, lp.due_date, lp.linked_transaction_id AS tx, lp.linked_existing, t.date FROM loan_payments lp
+     JOIN transactions t ON t.id = lp.linked_transaction_id
+     WHERE lp.loan_id = $1 AND lp.paid AND NOT lp.is_adjustment`, [loanId]);
+  const { rows: [o] } = await client.query(
+    `SELECT COUNT(*)::int AS n FROM loan_payments WHERE loan_id = $1 AND paid AND NOT is_adjustment AND linked_transaction_id IS NULL`, [loanId]);
+  const links = [];
+  for (const r of rows) {
+    const { rows: pieces } = await client.query(
+      `SELECT memo, ${SEG_COLS} FROM transaction_splits WHERE transaction_id = $1 AND (memo LIKE $2 OR memo LIKE $3)`,
+      [r.tx, `${LOAN_INTEREST_MEMO}%`, `${LOAN_PRINCIPAL_MEMO}%`]);
+    const closed = !!(await closedMonth(client, r.date));
+    if (!closed) await unsplitLoanPayment(client, r.tx); // re-split at the new row's interest
+    links.push({
+      tx: r.tx, linked_existing: r.linked_existing, date: toISODate(r.date), was_due: toISODate(r.due_date), closed,
+      owners: Object.fromEntries(pieces.map((pc) => [pc.memo.startsWith(LOAN_INTEREST_MEMO) ? 'i' : 'p', pc])),
+    });
+  }
+  await client.query('UPDATE loan_payments SET linked_transaction_id = NULL WHERE loan_id = $1 AND linked_transaction_id IS NOT NULL', [loanId]);
+  return { links, paidWithoutEntry: o.n };
+}
+
+/**
+ * Puts the entries takeOffLoanLinks took off back on the loan's new
+ * schedule, in date order, each on the oldest open payment (or an extra
+ * payment when nothing was due yet), the way linking always works. Returns
+ * where each one landed, so the change is never silent.
+ */
+export async function putBackLoanLinks(client, loanId, links) {
+  const out = [];
+  const order = [...links].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.tx - b.tx));
+  for (const r of order) {
+    const { rows: [tx] } = await client.query('SELECT * FROM transactions WHERE id = $1', [r.tx]);
+    if (!tx) continue;
+    const { rows: [loan] } = await client.query('SELECT * FROM loans WHERE id = $1', [loanId]);
+    const landed = await placeLoanPayment(client, loan, tx);
+    await client.query('UPDATE loan_payments SET linked_existing = $2 WHERE id = $1', [landed.payment.id, r.linked_existing]);
+    if (!r.closed) {
+      for (const [k, prefix] of [['i', LOAN_INTEREST_MEMO], ['p', LOAN_PRINCIPAL_MEMO]]) {
+        if (!r.owners[k]) continue;
+        await client.query(
+          `UPDATE transaction_splits SET ${SEGMENT_COLUMNS.map((c, i) => `${c} = $${i + 3}`).join(', ')}
+           WHERE transaction_id = $1 AND memo LIKE $2`,
+          [r.tx, `${prefix}%`, ...SEGMENT_COLUMNS.map((c) => r.owners[k][c])]);
+      }
+    }
+    out.push({
+      transaction_id: r.tx, date: r.date, was_due: r.was_due,
+      now_due: toISODate(landed.payment.due_date), payment_id: landed.payment.id, extra: !!landed.extra, opening: !!landed.opening,
+    });
+  }
+  return out;
+}
+
+/**
+ * A payment made before the schedule's first one (#515: loan 4's Apr 2
+ * payment, with the schedule starting May 1): its own line on the date it
+ * was paid, interest since the loan started (or the last payment before
+ * it), the rest principal. Kept as an extra line, so unrecording it takes
+ * the line away rather than leaving an overdue payment behind.
+ */
+async function bookOpeningLoanPayment(client, loan, tx) {
+  const on = toISODate(tx.date);
+  const amount = round2(-Number(tx.amount));
+  const { rows: [r] } = await client.query(
+    `SELECT COALESCE(SUM(principal_amount), 0) AS paid, MAX(COALESCE(paid_date, due_date)) AS last FROM loan_payments
+     WHERE loan_id = $1 AND paid AND COALESCE(paid_date, due_date) < $2`, [loan.id, on]);
+  const before = Math.max(0, round2(Number(loan.principal) - Number(r.paid)));
+  const since = [toISODate(loan.start_date), r.last ? toISODate(r.last) : null].filter((d) => d && d <= on).sort().pop() || on;
+  const days = Math.max(0, (Date.parse(on) - Date.parse(since)) / 86400000);
+  const interest = Math.min(amount, Math.max(0, round2(before * Number(loan.interest_rate_pct) / 100 * days / 365)));
+  const principal = Math.min(round2(amount - interest), before);
+  const { rows: [row] } = await client.query(
+    `INSERT INTO loan_payments (loan_id, due_date, principal_amount, interest_amount, paid, paid_date, linked_transaction_id, linked_existing, is_extra)
+     VALUES ($1, $2, $3, $4, true, $2, $5, true, true) RETURNING *`, [loan.id, on, principal, round2(amount - principal), tx.id]);
+  await client.query('UPDATE transactions SET is_debt_service = true WHERE id = $1', [tx.id]);
+  await repriceOpen(client, loan.id);
+  await learnLoanName(client, loan.id, tx);
+  await splitLoanPayment(client, tx.id, row.id);
+  if (!tx.payee_id) {
+    const who = loan.lender || loan.name;
+    if (who) await client.query('UPDATE transactions SET payee_id = $1 WHERE id = $2', [await payeeId(client, who), tx.id]);
+  }
+  return row;
+}
+
+/**
+ * Links a ledger entry to a loan, wherever it belongs (#515): before the
+ * schedule's first payment it's an opening payment of its own; otherwise
+ * the loan's oldest open payment (an extra one if nothing's due yet).
+ */
+export async function linkLoanTransaction(client, loanId, txId) {
+  const tx = await linkableTx(client, txId);
+  if (!tx.account_id) throw new PostingError('A loan payment comes out of a bank account, not a card.');
+  const { rows: [loan] } = await client.query('SELECT * FROM loans WHERE id = $1 FOR UPDATE', [loanId]);
+  if (!loan) throw new PostingError('Loan not found.');
+  return placeLoanPayment(client, loan, tx);
+}
+
+async function placeLoanPayment(client, loan, tx) {
+  const { rows: [first] } = await client.query(
+    'SELECT MIN(due_date) AS d FROM loan_payments WHERE loan_id = $1 AND NOT is_adjustment AND NOT is_extra', [loan.id]);
+  if (first?.d && toISODate(tx.date) < toISODate(first.d) && !dueSoonEnough(first.d, tx.date)) {
+    return { payment: await bookOpeningLoanPayment(client, loan, tx), opening: true };
+  }
+  const { rows: [open] } = await client.query(
+    'SELECT * FROM loan_payments WHERE loan_id = $1 AND NOT paid AND NOT is_adjustment ORDER BY due_date, id LIMIT 1 FOR UPDATE', [loan.id]);
+  if (open) return attachLoanPayment(client, open, tx);
+  return { payment: await bookExtraLoanPayment(client, loan.id, tx), extra: true };
+}
+
 /** Splits every recorded loan payment that isn't split yet (payments recorded before this existed). */
 export async function splitAllLoanPayments(client) {
   const { rows } = await client.query(

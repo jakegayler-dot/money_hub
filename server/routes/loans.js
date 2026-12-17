@@ -1,7 +1,10 @@
 import { Router } from 'express';
 import { pool, withTransaction } from '../db.js';
 import { ah } from '../lib/asyncHandler.js';
-import { recordLoanPayment, removeTransaction, unsplitLoanPayment, syncLoanPieceOwners, linkLoanPaymentToTransaction, resplitLoanPayments } from '../lib/postings.js';
+import {
+  recordLoanPayment, removeTransaction, unsplitLoanPayment, syncLoanPieceOwners, linkLoanPaymentToTransaction, resplitLoanPayments,
+  takeOffLoanLinks, putBackLoanLinks, linkLoanTransaction,
+} from '../lib/postings.js';
 import { undoActualPayment, namesLoan, closeToScheduled, repriceOpen, applyPayoff } from '../lib/loanMatch.js';
 import { ledgerForSegment, segmentValues, validateSegment } from '../lib/segments.js';
 import { buildSchedule, scheduleFromTerms, dueDateFor, FREQUENCIES } from '../lib/amortization.js';
@@ -65,6 +68,16 @@ router.get('/payments/matches', ah(async (req, res) => {
   res.json(out);
 }));
 
+// A ledger entry that paid this loan, put where it belongs (#515): before
+// the schedule's first payment it's an opening payment on its own line, so
+// every payment in the ledger can be linked; otherwise the oldest open one.
+router.post('/:id/payments/link', ah(async (req, res) => {
+  const txId = Number(req.body?.transaction_id);
+  if (!txId) return res.status(400).json({ error: 'Which ledger entry paid it?' });
+  const r = await withTransaction((client) => linkLoanTransaction(client, Number(req.params.id), txId));
+  res.json({ ...r.payment, opening: !!r.opening, extra: !!r.extra });
+}));
+
 // Links a scheduled payment to the ledger entry that paid it (the bank's
 // actual amount is used; it always settles the loan's oldest open payment).
 router.post('/payments/:paymentId/link', ah(async (req, res) => {
@@ -93,8 +106,36 @@ router.post('/payments/:paymentId/record', ah(async (req, res) => {
 // Reverses a recorded payment: deletes the linked transaction, restores
 // the account balance, reopens the schedule row.
 router.post('/payments/:paymentId/unrecord', ah(async (req, res) => {
+  const result = await withTransaction((client) => reopenLoanPayment(client, req.params.paymentId));
+  if (!result) return res.status(404).json({ error: 'not found' });
+  res.json(result);
+}));
+
+// Takes a ledger entry off the payment it was linked to (#515): the entry
+// stays in the ledger as it was, the payment is open again (an extra or
+// opening line goes away), and the rest re-price. Only for entries that
+// were already in the ledger; one recorded here is undone with unrecord.
+router.post('/payments/:paymentId/unlink', ah(async (req, res) => {
   const result = await withTransaction(async (client) => {
-    const { rows } = await client.query('SELECT * FROM loan_payments WHERE id = $1 FOR UPDATE', [req.params.paymentId]);
+    const { rows: [p] } = await client.query('SELECT * FROM loan_payments WHERE id = $1 FOR UPDATE', [req.params.paymentId]);
+    if (!p) return null;
+    if (!p.paid || p.is_adjustment || !p.linked_transaction_id) {
+      const e = new Error('That payment has no ledger entry linked to it.'); e.status = 400; throw e;
+    }
+    if (!p.linked_existing) {
+      const e = new Error('That payment was recorded here, so its entry would go with it: use unrecord for that.'); e.status = 400; throw e;
+    }
+    return reopenLoanPayment(client, p.id);
+  });
+  if (!result) return res.status(404).json({ error: 'not found' });
+  res.json(result);
+}));
+
+// Unrecord and unlink: the payment open again; an entry already in the
+// ledger stays there, one recorded here goes.
+async function reopenLoanPayment(client, paymentId) {
+  {
+    const { rows } = await client.query('SELECT * FROM loan_payments WHERE id = $1 FOR UPDATE', [paymentId]);
     if (!rows.length) return null;
     const payment = rows[0];
     if (!payment.paid || payment.is_adjustment) return payment;
@@ -120,10 +161,8 @@ router.post('/payments/:paymentId/unrecord', ah(async (req, res) => {
       await repriceOpen(client, payment.loan_id);
     }
     return updated[0];
-  });
-  if (!result) return res.status(404).json({ error: 'not found' });
-  res.json(result);
-}));
+  }
+}
 
 // One future payment changed by hand (Jake, Oct 24): a different amount
 // (kept as entered from then on — the rest re-price around it at the
@@ -350,6 +389,15 @@ router.get('/:id/estimate', ah(async (req, res) => {
 // Unpaid rows due ON or BEFORE the verification date are left alone and
 // reported back: if they were paid outside the app, record them in the
 // planner so the cash actually leaves the account they came from.
+// Payments made AFTER the statement date stay as they are, linked (#515: a
+// rebase used to rebuild from the statement balance as if they hadn't
+// happened, leaving a second, unpaid copy of the month already paid): the
+// statement's balance doesn't count them, and the new schedule picks up
+// after the last of them from that balance less what they paid off.
+// `forward_rate_pct` is the rate from here on when it differs from the
+// statement's (a rate step: 7.45% on the statement, 7.95% since prime
+// moved). `dry_run` says what a verify would do, the rate change included,
+// and changes nothing.
 router.post('/:id/verify', ah(async (req, res) => {
   const {
     verified_on = todayISO(),
@@ -364,10 +412,13 @@ router.post('/:id/verify', ah(async (req, res) => {
     // reflect them, set this so they stop sitting in the forecast as
     // overdue — they're closed with no transaction (no cash moves twice).
     prior_paid_outside_app = false,
+    forward_rate_pct = null,
+    dry_run = false,
   } = req.body;
   if (balance == null || Number.isNaN(Number(balance)) || Number(balance) < 0) {
     return res.status(400).json({ error: 'balance (from the statement or lender) is required' });
   }
+  const DRY = { dry: true };
 
   const outcome = await withTransaction(async (client) => {
     const { rows: loanRows } = await client.query('SELECT * FROM loans WHERE id = $1 FOR UPDATE', [req.params.id]);
@@ -377,16 +428,25 @@ router.post('/:id/verify', ah(async (req, res) => {
 
     const B = Number(balance);
     const R = interest_rate_pct != null && interest_rate_pct !== '' ? Number(interest_rate_pct) : Number(loan.interest_rate_pct);
+    const RF = forward_rate_pct != null && forward_rate_pct !== '' ? Number(forward_rate_pct) : R; // the rate from here on
     const P = payment_amount != null && payment_amount !== '' ? Number(payment_amount) : null;
-    const expected = outstandingAt(loan, rows, verified_on);
+    // Paid after the statement date: on the statement's balance they haven't happened yet.
+    const settled = (p) => toISODate(p.paid ? (p.paid_date || p.due_date) : p.due_date);
+    const paidAfter = rows.filter((p) => p.paid && !p.is_adjustment && settled(p) > verified_on);
+    const expected = outstandingAt(loan, rows.filter((p) => !paidAfter.includes(p)), verified_on);
     const expectedRate = Number(loan.interest_rate_pct);
+    // The new schedule starts after the last regular payment already made after the statement.
+    const keptUntil = paidAfter.filter((p) => !p.is_extra).map((p) => toISODate(p.due_date))
+      .reduce((a, d) => (d > a ? d : a), verified_on);
     const future = rows.filter((p) => !p.paid && !p.is_adjustment && toISODate(p.due_date) > verified_on);
     const nextScheduled = future[0] ? Number(future[0].principal_amount) + Number(future[0].interest_amount) : null;
+    // An open payment on or before one already made: a leftover copy (what the old rebase left).
+    const overlap = future.some((p) => toISODate(p.due_date) <= keptUntil);
 
     const balanceGap = round2(expected - B);
-    const rateChanged = Math.abs(R - expectedRate) >= 0.0005;
+    const rateChanged = Math.abs(RF - expectedRate) >= 0.0005;
     const paymentChanged = P != null && nextScheduled != null && Math.abs(P - nextScheduled) >= 0.01;
-    const drift = Math.abs(balanceGap) >= 0.01 || rateChanged || paymentChanged;
+    const drift = Math.abs(balanceGap) >= 0.01 || rateChanged || paymentChanged || overlap;
     const unrecordedPastDue = rows.filter((p) => !p.paid && !p.is_adjustment && toISODate(p.due_date) <= verified_on);
     let closedOutsideApp = 0;
     if (prior_paid_outside_app && unrecordedPastDue.length) {
@@ -420,12 +480,14 @@ router.post('/:id/verify', ah(async (req, res) => {
       const frequency = loan.payment_frequency || 'monthly';
       const anchor = toISODate(loan.first_payment_date || loan.start_date);
       let k = loan.first_payment_date ? 0 : 1;
-      while (dueDateFor(anchor, frequency, k) <= verified_on && k < 5000) k++;
+      while (dueDateFor(anchor, frequency, k) <= keptUntil && k < 5000) k++;
+      // What's left after the payments made since the statement.
+      const left = round2(B - paidAfter.reduce((s, p) => s + Number(p.principal_amount), 0));
       try {
-        newSchedule = buildSchedule({
-          balance: B,
-          ratePct: R,
-          periods: Math.max(1, future.length),
+        if (left > 0.005) newSchedule = buildSchedule({
+          balance: left,
+          ratePct: RF,
+          periods: Math.max(1, future.filter((p) => toISODate(p.due_date) > keptUntil).length),
           frequency,
           anchor,
           anchorOffset: k,
@@ -455,7 +517,7 @@ router.post('/:id/verify', ah(async (req, res) => {
          verified_payment = $2,
          last_verified_on = GREATEST(COALESCE(last_verified_on, $3::date), $3::date)
        WHERE id = $4`,
-      [rebase ? R : expectedRate, effectivePayment != null ? round2(effectivePayment) : null, verified_on, loan.id]
+      [rebase ? RF : expectedRate, effectivePayment != null ? round2(effectivePayment) : null, verified_on, loan.id]
     );
     const { rows: vRows } = await client.query(
       `INSERT INTO loan_verifications
@@ -464,20 +526,29 @@ router.post('/:id/verify', ah(async (req, res) => {
       [loan.id, verified_on, B, R, P, source, note, round2(expected), expectedRate, rebased]
     );
 
-    return {
+    const result = {
       verification: vRows[0],
       expected_balance: round2(expected),
       balance_gap: balanceGap,
       rate_changed: rateChanged,
+      // The loan's rate before and after, so a rate change is said out loud (#515).
+      rate_change: rateChanged && rebase ? { from: expectedRate, to: RF } : null,
       payment_changed: paymentChanged,
+      schedule_overlap: overlap,
       matched: !drift,
       rebased,
       new_payment: effectivePayment != null ? round2(effectivePayment) : null,
       remaining_payments: rebased ? newSchedule.length : future.length,
       new_payoff_date: rebased && newSchedule.length ? newSchedule[newSchedule.length - 1].due_date : null,
+      kept_after_statement: paidAfter.map((p) => ({ id: p.id, due_date: toISODate(p.due_date), transaction_id: p.linked_transaction_id })),
       closed_as_paid_outside_app: closedOutsideApp,
       unrecorded_past_due: closedOutsideApp ? [] : unrecordedPastDue.map((p) => ({ id: p.id, due_date: toISODate(p.due_date) })),
     };
+    if (dry_run) { DRY.result = result; throw DRY; } // rolls the whole verify back
+    return result;
+  }).catch((e) => {
+    if (e === DRY) return { ...DRY.result, verification: null, dry_run: true };
+    throw e;
   });
 
   if (!outcome) return res.status(404).json({ error: 'not found' });
@@ -626,13 +697,23 @@ router.patch('/:id', ah(async (req, res) => {
       (next.promo_until || null) !== (cur.promo_until ? toISODate(cur.promo_until) : null) ||
       next.promo_retro !== !!cur.promo_retro;
 
+    // The ledger entries that paid it go back on the new schedule (#515: they
+    // used to be dropped with the old rows, and every payment showed unpaid).
+    let relinked;
+    let paidWithoutEntry = 0;
     if (termsChanged) {
+      const off = await takeOffLoanLinks(client, updated.id);
+      paidWithoutEntry = off.paidWithoutEntry;
       await client.query('DELETE FROM loan_payments WHERE loan_id = $1', [updated.id]);
       for (const row of scheduleFromTerms(next)) {
         await client.query(
           `INSERT INTO loan_payments (loan_id, due_date, principal_amount, interest_amount) VALUES ($1,$2,$3,$4)`,
           [updated.id, row.due_date, row.principal_amount, row.interest_amount]
         );
+      }
+      if (off.links.length) {
+        await applyPayoff(client, updated.id);
+        relinked = await putBackLoanLinks(client, updated.id, off.links);
       }
     }
     // Payoff date: regular payments up to it, then everything left as one payment on it.
@@ -662,7 +743,10 @@ router.patch('/:id', ah(async (req, res) => {
       refiled = await resplitLoanPayments(client, updated.id);
     }
     await syncLoanPieceOwners(client, updated.id); // recorded payments follow the loan's owner split
-    return { ...updated, schedule_regenerated: termsChanged, payments_refiled: refiled };
+    return {
+      ...updated, schedule_regenerated: termsChanged, payments_refiled: refiled,
+      ...(termsChanged ? { payments_relinked: relinked || [], paid_rows_without_entry_dropped: paidWithoutEntry } : {}),
+    };
   });
 
   if (!loan) return res.status(404).json({ error: 'not found' });

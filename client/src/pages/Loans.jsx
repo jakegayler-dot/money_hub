@@ -89,6 +89,17 @@ function PaymentActions({ p, onDone, onError }) {
     if (!r.ok) { const d = await r.json().catch(() => ({})); onError(d.error || `HTTP ${r.status}`); return; }
     setEditing(false); onDone();
   };
+  // A ledger entry linked to the wrong payment comes off here; the entry stays in the ledger.
+  if (p.paid && !p.is_adjustment && p.linked_transaction_id && p.linked_existing) {
+    return (
+      <button type="button" className="small-link" onClick={async () => {
+        if (!window.confirm(`Take the ledger entry off the ${String(p.due_date).slice(0, 10)} payment? The entry stays in the ledger and the payment is open again.`)) return;
+        const r = await fetch(`/api/loans/payments/${p.id}/unlink`, { method: 'POST' });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); onError(d.error || `HTTP ${r.status}`); return; }
+        onDone();
+      }}>Unlink</button>
+    );
+  }
   if (p.paid || p.is_adjustment) return null;
   if (p.is_payoff) return <span className="split-lines">Set by the payoff date</span>;
   if (editing) {
@@ -645,6 +656,7 @@ export default function Loans() {
                                     {schedules[l.id].asset && <td>{money(p.equity_after)}</td>}
                                     <td>
                                       {p.is_adjustment ? <span className="badge warn" title="Balance correction from a verification — no money moved">ADJUSTMENT</span>
+                                        : p.paid && p.is_extra && Number(p.interest_amount) > 0 ? <span className="badge pass" title="Paid before the schedule's first payment: interest since the loan began, the rest principal">EARLY PAYMENT</span>
                                         : p.paid && p.is_extra ? <span className="badge pass" title="Paid with nothing due yet — all off the principal">EXTRA PAYMENT</span>
                                         : p.paid ? <span className="badge pass">{p.linked_transaction_id ? 'RECORDED' : 'PAID OUTSIDE'}</span>
                                         : p.due_date < today() ? <span className="badge fail">OVERDUE</span>
