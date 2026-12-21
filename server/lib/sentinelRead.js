@@ -1435,7 +1435,7 @@ def({
   description: "SUMMARY. Jake's Wealthsimple options book as the Trading book page shows it (lib/options/book.js): one row a structure (put or call credit spread, iron condor, debit spreads, single legs), open or staged (his plans; Money Hub never trades), from the positions on record and every position the trading journal's fills hold open (source journal: not in the last broker snapshot). symbol, sector, price (live) and day (its move); kind, label, expiry, contracts, credit or debit, max_loss, max_gain, breakevens; pnl_now and pnl_prev (at the previous close) by Black-Scholes at each leg's IV, 50% where none is known (iv_assumed); close_cost; dte; checks: his own management rules and caps in words (profit take, stop, through or near a sold strike, expiry, half-day, superficial-loss block). Stocks are rows of kind stock: shares, cost (a share), cost_basis, market_value, pnl_now, pnl_pct, pnl_day; no stop, no defined max loss (max_loss null, not in the caps), on_margin by his margin rule. account_usd is the account size he set on the page. Money US$ unless currency=CAD; prices, strikes and cost a share stay US$.",
   fields: ['id', 'symbol', 'sector', 'price', 'day', 'kind', 'label', 'core', 'expiry', 'contracts', 'credit', 'debit', 'net', 'max_loss', 'max_gain', 'breakevens', 'pnl_now', 'pnl_prev', 'close_cost', 'dte', 'staged', 'iv_assumed', 'checks', 'account_usd',
     'delta', 'theta', 'book_max_loss', 'cap_total', 'cap_breaches', 'account_source', 'account_close', 'account_set_at', 'realized_since_set',
-    'source', 'shares', 'cost', 'cost_basis', 'market_value', 'pnl_pct', 'pnl_day', 'max_loss_defined', 'no_stop', 'on_margin', 'opened_on'],
+    'source', 'shares', 'cost', 'cost_basis', 'market_value', 'pnl_pct', 'pnl_day', 'max_loss_defined', 'no_stop', 'on_margin', 'opened_on', 'listed_currency'],
   search: ['symbol', 'kind'], date: 'expiry', filters: [],
   load: async () => {
     const { tradingBook, DEFAULTS } = await import('./options/book.js');
@@ -1460,7 +1460,8 @@ def({
     }))),
     // #477 (Dec 15): his stocks, one row each (kind stock): no stop, no defined max loss, margin by his rule; not in the caps.
     ...(b.stocks || []).map((x) => ({
-      id: `stock:${x.symbol}`, symbol: x.symbol, sector: x.sector, price: x.price, day: x.day, kind: 'stock', label: 'Stock', core: false, expiry: null,
+      // listed_currency (#528): a Toronto-listed holding (HYLD) has its price and cost a share in C$; its money fields are US$ as the rest.
+      id: `stock:${x.symbol}`, symbol: x.symbol, sector: x.sector, price: x.price, listed_currency: x.listed_currency || 'USD', day: x.day, kind: 'stock', label: 'Stock', core: false, expiry: null,
       shares: x.shares, cost: x.cost, cost_basis: x.cost_basis, market_value: x.market_value, pnl_now: x.pnl_now, pnl_pct: x.pnl_pct, pnl_day: x.pnl_day,
       max_loss: null, max_loss_defined: false, no_stop: true, on_margin: x.on_margin, staged: false, source: x.source, opened_on: x.opened_on,
       checks: x.checks.map((c) => `${c.level}: ${c.text}`), ...book,

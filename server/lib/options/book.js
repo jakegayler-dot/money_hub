@@ -6,7 +6,8 @@
 // sector 15%). The page slides each stock's price and the date and works the P&L itself (Black-Scholes at each leg's implied
 // volatility, 50% when none is known, said). Money Hub never trades: staged positions are his plans (status 'planned').
 import { pool, getSetting } from '../../db.js';
-import { days } from './market.js';
+import { days, listedIn } from './market.js';
+import { usdCad } from './fx.js';
 import { daysTo, bsPrice, EARLY_CLOSES, isTradingDay, positionGreeks, cleanRules } from './strategy.js';
 import { toISODate } from '../dates.js';
 import { openPositions } from '../trading.js';
@@ -250,10 +251,13 @@ export function journalOnly(held = [], rows = []) {
  * book showed only option structures. Shares have no stop and no defined most-it-can-lose: said on every one, and margin when his
  * rules buy on it. Money in US$; cost and price a share.
  */
-export function stockLine(st, price, { day = null, marginPct = 100 } = {}) {
+export function stockLine(st, price, { day = null, marginPct = 100, listed = 'USD', rate = null } = {}) {
   const shares = Number(st.shares); const cost = Number(st.cost);
-  const has = Number(price) > 0;
-  const basis = r2(shares * cost);
+  // A Toronto-listed holding (#528: HYLD): its price and cost a share are C$ as quoted; its money goes into the book's US$ at
+  // today's rate (none known: no money figures rather than C$ counted as US$).
+  const toUsd = listed === 'CAD' ? (Number(rate) > 0 ? 1 / Number(rate) : null) : 1;
+  const has = Number(price) > 0 && toUsd != null;
+  const basis = toUsd == null ? null : r2(shares * cost * toUsd);
   const onMargin = marginPct < 100;
   const checks = [
     { level: 'bad', rule: 'no_stop', text: 'No stop: nothing closes it if it falls.' },
@@ -263,9 +267,10 @@ export function stockLine(st, price, { day = null, marginPct = 100 } = {}) {
   if (st.source === 'journal') checks.push({ level: 'info', rule: 'journal', text: "From the trading journal's fills: not in the last broker snapshot." });
   return {
     symbol: st.symbol, shares, cost: Math.round(cost * 10000) / 10000, cost_basis: basis, opened_on: st.opened_on || null, source: st.source || 'manual', with_options: !!st.with_options,
-    price: has ? r2(price) : null, day, market_value: has ? r2(shares * price) : null, pnl_now: has ? r2((price - cost) * shares) : null,
+    listed_currency: listed,
+    price: Number(price) > 0 ? r2(price) : null, day, market_value: has ? r2(shares * price * toUsd) : null, pnl_now: has ? r2((price - cost) * shares * toUsd) : null,
     pnl_pct: has && cost > 0 ? r2(((price - cost) / cost) * 100 * Math.sign(shares)) : null,
-    pnl_day: has && day?.change != null ? r2(Number(day.change) * shares) : null,
+    pnl_day: has && day?.change != null ? r2(Number(day.change) * shares * toUsd) : null,
     no_stop: true, max_loss: null, max_loss_defined: false, on_margin: onMargin, margin_pct: marginPct, checks,
   };
 }
@@ -284,9 +289,10 @@ export async function tradingBook(now = new Date(), { held = null } = {}) {
     .map((r) => ({ symbol: r.symbol, shares: Number(r.shares), cost: Number(r.cost), opened_on: toISODate(r.opened_on), source: r.source || 'manual', with_options: (r.legs || []).length > 0 })), ...journal.stocks];
   const dmap = await days([...new Set([...live.map((r) => r.symbol), ...stockRows.map((x) => x.symbol)])]).catch(() => new Map());
   const marginPct = cleanRules(await getSetting('covered_call_rules', {}).catch(() => ({}))).margin_pct;
+  const rate = stockRows.some((x) => listedIn(x.symbol) === 'CAD') ? Number((await usdCad({ keep: false }).catch(() => null))?.rate) || null : null;
   const stocks = stockRows.map((x) => {
     const d = dmap.get(x.symbol);
-    return { ...stockLine(x, d?.quote?.price ?? null, { day: d ? { change: d.quote.change, change_pct: d.quote.change_pct, as_of: d.quote.as_of } : null, marginPct }), sector: sectorOf(x.symbol, s) };
+    return { ...stockLine(x, d?.quote?.price ?? null, { day: d ? { change: d.quote.change, change_pct: d.quote.change_pct, as_of: d.quote.as_of } : null, marginPct, listed: listedIn(x.symbol), rate }), sector: sectorOf(x.symbol, s) };
   });
   const groups = new Map();
   for (const r of live) {

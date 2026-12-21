@@ -263,14 +263,17 @@ function Stocks({ list, tot }) {
         </div>
       </div>
       <div className="tb-rows">
-        {list.map((x) => (
+        {list.map((x) => {
+          // A Toronto-listed one (HYLD, #528): its share price and cost are C$, as quoted; the money beside them as the rest.
+          const each = (n) => (x.listed_currency === 'CAD' ? `C$${Number(n).toFixed(2)}` : usd(n, 2));
+          return (
           <div key={x.symbol} className="tb-row">
             <div className="tb-row-main">
-              <div className="tb-row-name"><b>{x.symbol}</b> <span className="tb-chip">{x.sector}</span>
-                <div className="tb-small tb-muted">{x.shares} shares at {usd(x.cost, 2)}{x.opened_on ? ` · since ${day(x.opened_on)}` : ''}{x.with_options ? ' · options on it above' : ''}</div>
+              <div className="tb-row-name"><b>{x.symbol}</b> <span className="tb-chip">{x.sector}</span>{x.listed_currency === 'CAD' && <span className="tb-chip">TSX</span>}
+                <div className="tb-small tb-muted">{x.shares} shares at {each(x.cost)}{x.opened_on ? ` · since ${day(x.opened_on)}` : ''}{x.with_options ? ' · options on it above' : ''}</div>
               </div>
               <Fig k="Cost" v={cad(x.cost_basis)} />
-              <Fig k="Last" v={x.price == null ? '—' : usd(x.price, 2)} />
+              <Fig k="Last" v={x.price == null ? '—' : each(x.price)} />
               <Fig k="Worth" v={x.market_value == null ? '—' : cad(x.market_value)} />
               <Fig k="P&L" v={money(x.pnl_now)} cls={sgn(x.pnl_now)} />
               <Fig k="Today" v={money(x.pnl_day)} cls={sgn(x.pnl_day)} />
@@ -278,7 +281,8 @@ function Stocks({ list, tot }) {
             </div>
             {x.checks?.length > 0 && <div className="tb-checks">{x.checks.map((c, i) => <span key={i} className={`tb-check-chip tb-${c.level}`}>{c.text}</span>)}</div>}
           </div>
-        ))}
+          );
+        })}
       </div>
     </section>
   );

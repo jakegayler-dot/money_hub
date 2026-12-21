@@ -74,23 +74,32 @@ export async function day(symbol, opts = {}) {
 }
 export async function quote(symbol, opts = {}) { return (await day(symbol, opts)).quote; }
 
-/** Many stocks at once (the watch list): symbol → { quote, bars }; a symbol the feed doesn't know is left out. */
+// Canadian-listed holdings (#528, Dec 21: HYLD had no price on the Trading book, so the Wealthsimple mark valued it at its cost):
+// the feed knows them by their Toronto symbol (HYLD.TO), priced in C$. These are the ones his Wealthsimple ledger books in dollars
+// with no exchange (accountValues.js); T is left out, as on the US feed it is AT&T.
+export const CAD_LISTED = new Set(['HYLD', 'HDIV', 'ZMMK']);
+export const listedIn = (symbol) => (CAD_LISTED.has(String(symbol || '').toUpperCase()) ? 'CAD' : 'USD');
+export const feedSymbol = (symbol) => (listedIn(symbol) === 'CAD' ? `${String(symbol).toUpperCase()}.TO` : symbol);
+const priced = (d, s) => { d.quote.symbol = s; d.quote.currency = listedIn(s); return d; };
+
+/** Many stocks at once (the watch list): symbol → { quote, bars }; a symbol the feed doesn't know is left out. A Canadian-listed one
+ *  is read at Toronto and its quote says currency CAD; the rest are US$. */
 export async function days(symbols, opts = {}) {
   const out = new Map();
   const list = [...new Set(symbols)].filter((s) => SYMBOL.test(s));
   for (let i = 0; i < list.length; i += 15) {
     const part = list.slice(i, i + 15);
     try {
-      const j = await yahoo(`spark?symbols=${part.join(',')}&range=1d&interval=5m`, opts.ttl || TTL.quote, opts.fetchImpl);
+      const j = await yahoo(`spark?symbols=${part.map(feedSymbol).join(',')}&range=1d&interval=5m`, opts.ttl || TTL.quote, opts.fetchImpl);
       for (const s of part) {
-        const r = j?.[s];
+        const r = j?.[feedSymbol(s)];
         if (!r || !(r.close || []).some((x) => x != null)) continue;
         const last = [...r.close].reverse().find((x) => x != null);
-        out.set(s, dayFrom({ meta: { regularMarketPrice: last, chartPreviousClose: r.chartPreviousClose ?? r.previousClose, regularMarketTime: r.timestamp?.at(-1) }, timestamp: r.timestamp, close: r.close }, s));
+        out.set(s, priced(dayFrom({ meta: { regularMarketPrice: last, chartPreviousClose: r.chartPreviousClose ?? r.previousClose, regularMarketTime: r.timestamp?.at(-1) }, timestamp: r.timestamp, close: r.close }, s), s));
       }
     } catch {
       // The batch didn't come: one at a time, so a bad symbol doesn't cost the rest.
-      for (const s of part) { try { out.set(s, await day(s, opts)); } catch { /* left out */ } }
+      for (const s of part) { try { out.set(s, priced(await day(feedSymbol(s), opts), s)); } catch { /* left out */ } }
     }
   }
   return out;

@@ -227,8 +227,17 @@ app.listen(port, () => {
   setInterval(scorecard, 60 * 60 * 1000);
   // The investment account's value by day (#388, lib/accountValues.js): the market-value entry kept as its day's valuation every
   // hour (the bot re-dates it), and the days before it worked out from the trading journal's fills.
+  // #528 (Dec 21): the bot that re-dated it is gone, so Money Hub re-marks it itself after each close first (lib/options/wsMark.js).
   const accountValues = () => import('./lib/accountValues.js')
-    .then(async (m) => { await m.captureAdjustments(); return process.env.DATABASE_URL ? m.fillFromFills() : null; })
+    .then(async (m) => {
+      if (process.env.DATABASE_URL) {
+        const r = await import('./lib/options/wsMark.js').then((w) => w.remarkWealthsimple()).catch((e) => ({ held: true, why: e.message }));
+        if (r.marked) console.log(`Wealthsimple marked at the ${r.date} close: C$${r.value}.`);
+        else if (r.held) console.error(`Wealthsimple mark held: ${r.why}`);
+      }
+      await m.captureAdjustments();
+      return process.env.DATABASE_URL ? m.fillFromFills() : null;
+    })
     .then((r) => r?.days && console.log(`Account values: ${r.days} day(s) worked out from the fills (${r.from} to ${r.to}).`))
     .catch((e) => console.error('Account values failed:', e.message));
   setTimeout(accountValues, 45000);
