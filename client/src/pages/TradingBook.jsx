@@ -104,6 +104,13 @@ export default function TradingBook() {
       {groups.map((g) => <Underlying key={g.symbol} g={g} sim={simPrice(g)} setSim={(v) => setPx((p) => ({ ...p, [g.symbol]: v }))} at={at} now={now} half={half} />)}
       {!groups.length && <div className="tb-card tb-muted">No open positions{!staged && b.totals.staged ? ' (staged ones are hidden)' : ''}.</div>}
       {b.stocks?.length > 0 && <Stocks list={b.stocks} tot={b.stock_totals} />}
+      {b.ledger_unread?.length > 0 && (
+        <div className="tb-card tb-small">
+          <b>Not in the book: {b.ledger_unread.length} Wealthsimple ledger {b.ledger_unread.length === 1 ? 'line' : 'lines'} couldn't be read as fills</b>
+          <div className="tb-muted">Each leg needs buy or sell, contracts, the stock, expiry, strike and call or put, e.g. "sell to open 3 NFLX Jan 15 2027 $63 call / buy to open 3 NFLX Jan 15 2027 $64 call".</div>
+          {b.ledger_unread.slice(0, 8).map((x) => <div key={x.transaction_id} className="tb-mono">{x.date} · tx {x.transaction_id} · {x.words}</div>)}
+        </div>
+      )}
 
       <Caps caps={caps} settings={b.settings} staged={staged} />
       {showSet && <Settings b={b} onSaved={(d) => setB(d)} />}

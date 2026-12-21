@@ -10,7 +10,8 @@ import { days, listedIn } from './market.js';
 import { usdCad } from './fx.js';
 import { daysTo, bsPrice, EARLY_CLOSES, isTradingDay, positionGreeks, cleanRules } from './strategy.js';
 import { toISODate } from '../dates.js';
-import { openPositions } from '../trading.js';
+import { journalFills, positionsAt } from '../trading.js';
+import { ledgerLines, mergeFills, closedAfter } from './ledgerFills.js';
 
 const KEY = 'trading_book';
 const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -279,9 +280,26 @@ export function stockLine(st, price, { day = null, marginPct = 100, listed = 'US
 export async function tradingBook(now = new Date(), { held = null } = {}) {
   const s = await bookSettings();
   const today = nyDay(now);
-  const { rows: recorded } = await pool.query(`SELECT * FROM options_positions WHERE status IN ('open', 'planned') ORDER BY symbol, id`);
-  // Every position the journal holds open, not only what the last broker snapshot held (#480).
-  const journal = journalOnly(held ?? await openPositions(today).catch(() => []), recorded.filter((r) => r.status === 'open'));
+  const { rows: onRecord } = await pool.query(`SELECT * FROM options_positions WHERE status IN ('open', 'planned') ORDER BY symbol, id`);
+  // The fills Mike books into the Wealthsimple ledger count with the journal's (#530): from the journal's first day, else from the
+  // last snapshot, never older history the snapshot already holds.
+  const snapAt = onRecord.map((r) => r.synced_at).filter(Boolean).map((d) => new Date(d).toISOString()).sort().at(-1) || null;
+  let ledger = { read: [], unread: [] }; let fills = null;
+  if (!held) {
+    const jf = await journalFills().catch(() => []);
+    const since = jf.map((f) => f.trade_date).sort()[0] || (snapAt ? nyDay(new Date(snapAt)) : today);
+    ledger = await ledgerLines({ since }).catch(() => ({ read: [], unread: [] }));
+    // Lines it couldn't read are said only from where the bots' journal and snapshot stopped covering (older ones they hold).
+    const covered = [snapAt ? nyDay(new Date(snapAt)) : null, jf.map((f) => f.trade_date).sort().at(-1) || null].filter(Boolean).sort()[0] || since;
+    ledger.unread = ledger.unread.filter((x) => x.date >= covered);
+    fills = mergeFills(jf, ledger.read, { since, record: onRecord.filter((r) => r.status === 'open') }).fills;
+  }
+  // What the fills after the broker snapshot closed comes off it (#530: QQQ, PLTR and UBER closed Dec 15-17, still shown Dec 21).
+  const cut = closedAfter(fills || [], onRecord.filter((r) => r.status === 'open'));
+  const recorded = [...cut.rows.filter((r) => (r.legs || []).length || Number(r.shares) > 0), ...onRecord.filter((r) => r.status !== 'open')];
+  // Every position the journal holds open, not only what the last broker snapshot held (#480); the snapshot as it was is what the
+  // journal is checked against, so a spread in both and closed since is neither counted twice nor left behind.
+  const journal = journalOnly(held ?? positionsAt(fills, today), onRecord.filter((r) => r.status === 'open'));
   const rows = [...recorded, ...journal.rows];
   const live = rows.map((r) => ({ ...r, legs: (r.legs || []).filter((l) => daysTo(l.expiry, now) > 0) })).filter((r) => r.legs.length);
   // His stocks (#477): shares held on record and in the journal, their own section.
@@ -336,5 +354,9 @@ export async function tradingBook(now = new Date(), { held = null } = {}) {
     caps: open, caps_with_staged: withStaged,
     half_days: Object.entries(EARLY_CLOSES).filter(([d]) => d >= today).map(([date, ny]) => ({ date, closes_ny: ny })),
     market_open_today: isTradingDay(today),
+    // #530: what the fills booked since the last broker snapshot closed, and the Wealthsimple ledger lines that read as trades but
+    // couldn't be read whole (their positions aren't in the book: he or Mike rewords them, e.g. "sell to open 3 NFLX Jan 15 2027 $63 call").
+    snapshot_at: snapAt, closed_since_snapshot: cut.closed_after,
+    ledger_fills: ledger.read.length, ledger_unread: ledger.unread.map((x) => ({ transaction_id: x.id, date: x.date, words: x.words })),
   };
 }

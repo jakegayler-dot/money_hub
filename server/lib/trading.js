@@ -472,8 +472,12 @@ const ledgerValue = async (date) => {
 
 /** Every position still open now, from the journal's fills (the trading book's own check on the broker snapshot, #480). */
 export async function openPositions(date = nyDate(new Date())) {
+  return positionsAt(await journalFills(), date);
+}
+/** The journal's fills, less those set aside (#499). */
+export async function journalFills() {
   const { rows } = await pool.query(`SELECT ${FILL_COLS} FROM trade_fills WHERE void_reason IS NULL ORDER BY filled_at, id`);
-  return positionsAt(rows.map(shapeFill), date);
+  return rows.map(shapeFill);
 }
 
 /**
