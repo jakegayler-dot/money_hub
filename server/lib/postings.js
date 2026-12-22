@@ -5,7 +5,8 @@
 // a transaction (withTransaction) and never commit on their own.
 
 import { SEGMENT_COLUMNS, segmentValues, validateSegment, ledgerForSegment } from './segments.js';
-import { toISODate, addMonths } from './dates.js';
+import { toISODate } from './dates.js';
+import { cycleDate } from './billDates.js';
 import { getSetting, pool } from '../db.js';
 import { applyActualPayment, undoActualPayment, learnLoanName, dueSoonEnough, repriceOpen } from './loanMatch.js';
 
@@ -694,8 +695,8 @@ export async function removeVendorCredit(client, creditId) {
 /** Recurring bills: paying one cycle creates the next. */
 async function rollBillForward(client, bill) {
   let nextBill = null;
-  if (['monthly', 'quarterly', 'annual'].includes(bill.frequency)) {
-    const nextDue = addMonths(toISODate(bill.due_date), { monthly: 1, quarterly: 3, annual: 12 }[bill.frequency]);
+  const nextDue = cycleDate(bill.due_date, bill.frequency);
+  if (nextDue) {
     const { rows: next } = await client.query(
       `INSERT INTO bills
         (name, ledger, category, amount, frequency, due_date, status, notes, has_gst, gst_pct, gst_amount, subtotal_amount, category_id, ${SEG_COLS})

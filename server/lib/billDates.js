@@ -1,6 +1,30 @@
-import { addMonths, toISODate } from './dates.js';
+import { addDays, addMonths, toISODate } from './dates.js';
 
-const BILL_STEP_MONTHS = { monthly: 1, quarterly: 3, annual: 12 };
+// How far apart a repeating bill or estimate falls. Weekly and biweekly step
+// by days (Jake, Dec 21: Ashley's car loan is "bi weekly not monthly"), the
+// rest by calendar months. The one list: every place that repeats a bill or
+// an estimate, or checks a frequency, reads it from here.
+const CYCLES = {
+  weekly: { days: 7 },
+  biweekly: { days: 14 },
+  monthly: { months: 1 },
+  quarterly: { months: 3 },
+  annual: { months: 12 },
+};
+export const BILL_FREQUENCIES = ['one_time', ...Object.keys(CYCLES)];
+
+/** Whether a frequency repeats (anything but one_time). */
+export const repeats = (frequency) => Object.hasOwn(CYCLES, frequency ?? '');
+
+/**
+ * The date `k` cycles after `anchor`, or null for a one-time frequency.
+ * Always counted from the anchor, never chained, so a 31st doesn't drift.
+ */
+export function cycleDate(anchor, frequency, k = 1) {
+  if (!repeats(frequency)) return null;
+  const { days, months } = CYCLES[frequency];
+  return days ? addDays(anchor, k * days) : addMonths(anchor, k * months);
+}
 
 /**
  * Dates an unpaid bill will be owed before `toExclusive`: the bill itself
@@ -13,13 +37,11 @@ const BILL_STEP_MONTHS = { monthly: 1, quarterly: 3, annual: 12 };
 export function billDates(bill, todayStr, toExclusive) {
   const first = toISODate(bill.due_date);
   const out = first < toExclusive ? [first] : [];
-  const step = BILL_STEP_MONTHS[bill.frequency];
-  if (!step || !out.length) return out;
+  if (!repeats(bill.frequency) || !out.length) return out;
   for (let k = 1; k < 600; k++) {
-    const d = addMonths(first, k * step);
+    const d = cycleDate(first, bill.frequency, k);
     if (d >= toExclusive) break;
     if (d > todayStr) out.push(d);
   }
   return out;
 }
-

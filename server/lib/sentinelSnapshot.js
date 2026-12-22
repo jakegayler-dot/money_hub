@@ -8,7 +8,8 @@
 // window that's missing. So this either builds the complete list or throws;
 // it never returns a partial one.
 
-import { toISODate, addMonths, addDays } from './dates.js';
+import { toISODate, addDays } from './dates.js';
+import { cycleDate, repeats } from './billDates.js';
 
 export const WINDOW_PAST_DAYS = 30;
 export const WINDOW_FUTURE_DAYS = 548;
@@ -119,8 +120,6 @@ function billNotes(bill, extra) {
   return lines.join('\n');
 }
 
-const FREQUENCY_MONTHS = { monthly: 1, quarterly: 3, annual: 12 };
-
 /** Items for bills (real rows) plus projected future occurrences of unpaid recurring bills. */
 export function billItems(bills, { from, to, appUrl }) {
   const items = [];
@@ -145,12 +144,11 @@ export function billItems(bills, { from, to, appUrl }) {
 
     // Money Hub only creates the next row of a recurring bill when this one
     // is paid, so project the rest of the schedule from this (unpaid) row.
-    // Each date is addMonths(anchor, k·step) from the original due date —
-    // never chained — so a 31st doesn't drift to the 28th after February.
-    const step = FREQUENCY_MONTHS[bill.frequency];
-    if (unpaid && step) {
+    // Each date is counted from the original due date, never chained, so a
+    // 31st doesn't drift to the 28th after February.
+    if (unpaid && repeats(bill.frequency)) {
       for (let k = 1; ; k++) {
-        const next = addMonths(due, k * step);
+        const next = cycleDate(due, bill.frequency, k);
         if (next > to) break;
         if (next < from) continue;
         items.push(makeItem({

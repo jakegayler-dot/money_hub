@@ -17,9 +17,13 @@ import { closedMonth } from './periods.js';
 import { matchPending } from './receipts.js';
 
 // One-off invoices often get paid late (or early), so they look further;
-// a monthly bill must stay inside its own cycle.
+// a monthly bill must stay inside its own cycle. Weekly and biweekly windows
+// don't overlap: the same amount goes out every time, so the date alone
+// says which one a payment is.
 const WINDOW = {
   one_time: { before: 7, after: 180 },
+  weekly: { before: 3, after: 3 },
+  biweekly: { before: 6, after: 7 },
   monthly: { before: 20, after: 25 },
   quarterly: { before: 30, after: 45 },
   annual: { before: 45, after: 60 },
@@ -31,7 +35,10 @@ const words = (s) => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter((w
 /** Payments that could have paid this bill, best first. */
 export async function billCandidates(db, bill, limit = 20) {
   const w = WINDOW[bill.frequency] || WINDOW.one_time;
-  const from = bill.frequency === 'one_time' && bill.received_date ? toISODate(bill.received_date) : null;
+  // Counted back from the invoice date, or 90 days before it's due; a weekly or biweekly bill only from its own
+  // due date, or the last few debits (all the same amount) would all fit it.
+  const from = bill.frequency === 'one_time' && bill.received_date ? toISODate(bill.received_date)
+    : ['weekly', 'biweekly'].includes(bill.frequency) ? toISODate(bill.due_date) : null;
   const { rows } = await db.query(
     `SELECT t.id, t.date, t.amount, t.description, p.name AS payee, a.name AS account_name, cc.name AS card_name,
             EXISTS (SELECT 1 FROM bill_link_rejections x WHERE x.transaction_id = t.id) AS rejected_before

@@ -4,11 +4,11 @@ import { ah } from '../lib/asyncHandler.js';
 import { requireIngestKey } from '../lib/ingestAuth.js';
 import { validateSegment, segmentValues, SEGMENT_COLUMNS } from '../lib/segments.js';
 import { occurrences } from '../lib/estimates.js';
+import { BILL_FREQUENCIES } from '../lib/billDates.js';
 import { inventorySales } from '../lib/inventoryForecast.js';
 import { todayISO, addMonths, toISODate } from '../lib/dates.js';
 
 const router = Router();
-const FREQUENCIES = ['one_time', 'monthly', 'quarterly', 'annual'];
 const SEG_COLS = SEGMENT_COLUMNS.join(', ');
 
 // Checks an estimate payload; returns an error string or null.
@@ -17,7 +17,7 @@ function validate(e) {
   if (!['inflow', 'outflow'].includes(e.direction)) return 'direction must be inflow or outflow';
   if (e.amount == null || Number.isNaN(Number(e.amount)) || Number(e.amount) < 0) return 'amount must be a positive number (direction says which way it moves)';
   if (!e.start_date) return 'start_date is required (the first or only occurrence)';
-  if (e.frequency && !FREQUENCIES.includes(e.frequency)) return `frequency must be one of ${FREQUENCIES.join(', ')}`;
+  if (e.frequency && !BILL_FREQUENCIES.includes(e.frequency)) return `frequency must be one of ${BILL_FREQUENCIES.join(', ')}`;
   if (e.end_date && e.end_date < e.start_date) return 'end_date is before start_date';
   return validateSegment(e);
 }

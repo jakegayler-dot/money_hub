@@ -405,7 +405,7 @@ export default function Bills() {
                       <td>{b.due_date?.slice(0, 10)}</td>
                       <td>
                         {b.name}
-                        {b.frequency !== 'one_time' && <span className="tag">{{ monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Yearly' }[b.frequency]}</span>}
+                        {b.frequency !== 'one_time' && <span className="tag">{{ weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly',quarterly: 'Quarterly', annual: 'Yearly' }[b.frequency]}</span>}
                         {b.is_financed && <span className="tag">Interest</span>}
                         {b.loan_name && <span className="tag" title="Paying this bill records the loan's payment">Pays {b.loan_name}</span>}
                         <div>
@@ -639,6 +639,8 @@ export default function Bills() {
             <label>Frequency</label>
             <select value={form.frequency} onChange={(e) => setForm({ ...form, frequency: e.target.value })}>
               <option value="one_time">One-time</option>
+              <option value="weekly">Weekly (recurs automatically once paid)</option>
+              <option value="biweekly">Every 2 weeks (recurs automatically once paid)</option>
               <option value="monthly">Monthly (recurs automatically once paid)</option>
               <option value="quarterly">Quarterly (recurs automatically once paid)</option>
               <option value="annual">Yearly (recurs automatically once paid)</option>

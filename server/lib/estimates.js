@@ -1,7 +1,6 @@
 import { pool } from '../db.js';
-import { addMonths, toISODate } from './dates.js';
-
-const STEP_MONTHS = { monthly: 1, quarterly: 3, annual: 12 };
+import { toISODate } from './dates.js';
+import { cycleDate, repeats } from './billDates.js';
 
 /**
  * Dates on which an estimate occurs within [fromISO, toISOExclusive).
@@ -12,14 +11,13 @@ const STEP_MONTHS = { monthly: 1, quarterly: 3, annual: 12 };
 export function occurrences(est, fromISO, toISOExclusive) {
   const start = toISODate(est.start_date);
   const end = est.end_date ? toISODate(est.end_date) : null;
-  const step = STEP_MONTHS[est.frequency];
   const out = [];
-  if (!step) {
+  if (!repeats(est.frequency)) {
     if (start >= fromISO && start < toISOExclusive) out.push(start);
     return out;
   }
   for (let k = 0; k < 1200; k++) {
-    const d = addMonths(start, k * step);
+    const d = cycleDate(start, est.frequency, k);
     if (d >= toISOExclusive || (end && d > end)) break;
     if (d >= fromISO) out.push(d);
   }

@@ -269,7 +269,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
-  CREATE TYPE bill_frequency AS ENUM ('one_time', 'monthly', 'quarterly');
+  CREATE TYPE bill_frequency AS ENUM ('one_time', 'monthly', 'quarterly', 'annual', 'weekly', 'biweekly');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 CREATE TABLE IF NOT EXISTS bills (
@@ -391,7 +391,7 @@ DO $$ BEGIN
   CREATE TYPE flow_direction AS ENUM ('inflow', 'outflow');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
-  CREATE TYPE estimate_frequency AS ENUM ('one_time', 'monthly', 'quarterly', 'annual');
+  CREATE TYPE estimate_frequency AS ENUM ('one_time', 'monthly', 'quarterly', 'annual', 'weekly', 'biweekly');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   CREATE TYPE estimate_status AS ENUM ('active', 'retired');

@@ -9,7 +9,7 @@ const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 const monthLabel = (t, i) =>
   i === 0 || t.month === 1 ? `${MONTH_NAMES[t.month - 1]} ’${String(t.year).slice(2)}` : MONTH_NAMES[t.month - 1];
 const monthLabelFull = (t) => `${MONTH_NAMES[t.month - 1]} ${t.year}`;
-const FREQ_LABELS = { one_time: 'One-time', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
+const FREQ_LABELS = { one_time: 'One-time', weekly: 'Weekly', biweekly: 'Every 2 weeks', monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
 
 const emptyEstimate = {
   name: '', direction: 'outflow', amount: '', frequency: 'one_time',

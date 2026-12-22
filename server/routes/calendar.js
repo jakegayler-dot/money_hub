@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { pool, withTransaction } from '../db.js';
 import { ah } from '../lib/asyncHandler.js';
+import { repeats } from '../lib/billDates.js';
 import { calendarItems, recurringSuggestions, describeRule, setTaskDone } from '../lib/calendar.js';
 import { payBill, recordLoanPayment, payCard } from '../lib/postings.js';
 import { toISODate } from '../lib/dates.js';
@@ -112,7 +113,7 @@ router.post('/week/pay', ah(async (req, res) => {
 router.post('/recurring', ah(async (req, res) => {
   const b = req.body || {};
   const payeeId = Number(b.payee_id);
-  const freq = ['monthly', 'quarterly', 'annual'].includes(b.frequency) ? b.frequency : null;
+  const freq = repeats(b.frequency) ? b.frequency : null;
   if (!payeeId || !freq || !(Number(b.amount) > 0) || !b.next_date) return res.status(400).json({ error: 'Vendor, frequency, amount and next date are needed.' });
   const bill = await withTransaction(async (client) => {
     const { rows: [p] } = await client.query('SELECT name FROM payees WHERE id = $1', [payeeId]);

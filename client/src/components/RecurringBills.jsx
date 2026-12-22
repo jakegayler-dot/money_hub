@@ -8,19 +8,25 @@ import { ownerSummary } from '../owners.jsx';
 // with a cycle and repeats it from its next due date (lib/billDates.js);
 // this shows exactly those, what each adds up to over the next 12 months,
 // and lets the amount, cycle and next date be changed in place, or the bill deleted.
-const CYCLES = { monthly: ['Monthly', 1], quarterly: ['Quarterly', 3], annual: ['Yearly', 12] };
+// frequency → [label, how many a month on average].
+const CYCLES = { weekly: ['Weekly', 52 / 12], biweekly: ['Every 2 weeks', 26 / 12], monthly: ['Monthly', 1], quarterly: ['Quarterly', 1 / 3], annual: ['Yearly', 1 / 12] };
+const STEP_DAYS = { weekly: 7, biweekly: 14 };
+const STEP_MONTHS = { monthly: 1, quarterly: 3, annual: 12 };
+const perMonth = (b) => Number(b.amount) * (CYCLES[b.frequency]?.[1] ?? 1);
 const iso = (d) => d.toISOString().slice(0, 10);
 const addMonths = (s, n) => { const [y, m, d] = s.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); t.setUTCDate(Math.min(d, last)); return iso(t); };
+const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return iso(new Date(Date.UTC(y, m - 1, d + n))); };
 
 /** How many times the forecast counts it in the next 12 months (same rule as the server's billDates). */
 function timesAhead(b, today) {
   const end = addMonths(`${today.slice(0, 7)}-01`, 12); // Cash Flow's window: this month and the 11 after it
   const first = String(b.due_date).slice(0, 10);
   if (first >= end) return 0;
-  const step = CYCLES[b.frequency]?.[1];
+  const days = STEP_DAYS[b.frequency];
+  const months = STEP_MONTHS[b.frequency];
   let n = 1;
-  for (let k = 1; step && k < 600; k++) {
-    const d = addMonths(first, k * step);
+  for (let k = 1; (days || months) && k < 600; k++) {
+    const d = days ? addDays(first, k * days) : addMonths(first, k * months);
     if (d >= end) break;
     if (d > today) n++;
   }
@@ -37,7 +43,6 @@ function Row({ b, today, onSaved, max }) {
     setStatus('saved'); onSaved();
     setTimeout(() => setStatus((s) => (s === 'saved' ? null : s)), 1500);
   };
-  const step = CYCLES[b.frequency]?.[1] || 1;
   const amt = Number(b.amount);
   const year = amt * timesAhead(b, today);
   const overdue = String(b.due_date).slice(0, 10) < today;
@@ -67,7 +72,7 @@ function Row({ b, today, onSaved, max }) {
           onBlur={(e) => { if (e.target.value && e.target.value !== String(b.due_date).slice(0, 10)) save({ due_date: e.target.value }); }} />
         {overdue && <div className="rb-flag">Overdue — counted now</div>}
       </td>
-      <td className="num">{money(amt / step)}</td>
+      <td className="num">{money(perMonth(b))}</td>
       <td className="num rb-year">
         <span>{money(year)}</span>
         <span className="rb-bar" aria-hidden="true"><span style={{ width: `${max ? Math.max(2, (year / max) * 100) : 0}%` }} /></span>
@@ -106,8 +111,8 @@ export default function RecurringBills({ refreshKey, onChanged }) {
   }
   if (!bills) return <div className="panel rb"><div className="empty-state">Loading…</div></div>;
   const list = bills.filter((b) => CYCLES[b.frequency])
-    .sort((a, b) => Number(b.amount) / CYCLES[b.frequency][1] - Number(a.amount) / CYCLES[a.frequency][1]);
-  const monthly = list.reduce((a, b) => a + Number(b.amount) / CYCLES[b.frequency][1], 0);
+    .sort((a, b) => perMonth(b) - perMonth(a));
+  const monthly = list.reduce((a, b) => a + perMonth(b), 0);
   const years = list.map((b) => Number(b.amount) * timesAhead(b, today));
   const year = years.reduce((a, v) => a + v, 0);
   const max = Math.max(0, ...years);

@@ -72,7 +72,7 @@ Safety: an empty snapshot is refused unless the body also has `"confirm_empty": 
 | `direction` | yes | `inflow` · `outflow` |
 | `amount` | yes | Per occurrence, always positive |
 | `start_date` | yes | First (or only) occurrence |
-| `frequency` | | `one_time` (default) · `monthly` · `quarterly` · `annual` |
+| `frequency` | | `one_time` (default) · `weekly` · `biweekly` (every 14 days from `start_date`) · `monthly` · `quarterly` · `annual` |
 | `end_date` | | Last possible occurrence for recurring estimates |
 | `segment` | | `grain` · `livestock` · `jake` · `ashley`; or `is_segment_split: true` with `segment_grain_pct`, `segment_livestock_pct`, `segment_jake_pct`, `segment_ashley_pct` summing to 100 |
 | `category`, `notes`, `status` | | `status: "retired"` stops it counting |

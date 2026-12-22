@@ -19,7 +19,7 @@ import { cardBalances, cardAmountsDue } from './cardLedger.js';
 import { liquidityFloor, termDebtCoverage, reserveStatus } from './calculations.js';
 import { buildSummaryFromDb } from './sentinel.js';
 import { occurrences } from './estimates.js';
-import { billDates } from './billDates.js';
+import { BILL_FREQUENCIES, billDates } from './billDates.js';
 import { farmIncomeTax, gstReport } from './tax.js';
 import { countedLines } from '../routes/expenses.js';
 import { runAndJudge, purchaseFromInput, agentAnswer } from './purchaseCheck.js';
@@ -359,7 +359,7 @@ def({
     f.textLike('vendor', 'vendor', 'vendor name (contains)'),
     f.textLike('category', 'category', 'category name (contains)'),
     f.minAbs('amount'), f.maxAbs('amount'), f.ledger(), f.owner(), f.month('due_date'),
-    f.eq('frequency', 'frequency', ['one_time', 'monthly', 'quarterly', 'annual']),
+    f.eq('frequency', 'frequency', BILL_FREQUENCIES),
   ],
   base: (p, ctx) => `SELECT b.id, b.name, pv.name AS vendor, ${CAT_FULL('ec', 'pc')} AS category, b.amount,
       bill_owing(b, ${p(ctx.today)}::date) AS owing_now, bill_owing(b, b.due_date) AS owing_at_due,

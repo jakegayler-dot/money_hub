@@ -23,7 +23,8 @@ const settle = (payeeId) => (payeeId ? withTransaction((client) => settleVendorA
 // "JS & CL Gayler — Inv. 0588652" → "JS & CL Gayler" (same rule as the schema backfill).
 const vendorFromName = (name) => String(name || '').replace(/\s+(—|–|-|#|inv\.?\s|invoice\s).*$/i, '').trim() || String(name || '').trim();
 import { autoLinkBillsSoon, autoLinkRunning, billCandidates } from '../lib/billMatch.js';
-import { todayISO, toISODate, addMonths } from '../lib/dates.js';
+import { todayISO, toISODate } from '../lib/dates.js';
+import { BILL_FREQUENCIES, cycleDate } from '../lib/billDates.js';
 import { matchPending } from '../lib/receipts.js';
 import { vendorStatement, billSummary, reconState } from '../lib/vendorAccount.js';
 import { vendorRows } from '../lib/vendorList.js';
@@ -31,6 +32,7 @@ import { vendorRows } from '../lib/vendorList.js';
 // "$13,$14,..." placeholder run for the segment columns, starting at n.
 const segPlaceholders = (n) => SEGMENT_COLUMNS.map((_, i) => `$${n + i}`).join(',');
 const SEG_COLS = SEGMENT_COLUMNS.join(', ');
+const FREQUENCY_ERROR = `frequency must be one of ${BILL_FREQUENCIES.join(', ')}`;
 
 const router = Router();
 
@@ -187,6 +189,7 @@ router.post('/', ah(async (req, res) => {
     has_gst = false, gst_pct = 5,
   } = req.body;
 
+  if (!BILL_FREQUENCIES.includes(frequency)) return res.status(400).json({ error: FREQUENCY_ERROR });
   const segmentError = validateSegment(req.body);
   if (segmentError) return res.status(400).json({ error: segmentError });
   const fin = financeFrom(req.body);
@@ -288,8 +291,8 @@ router.post('/:id/unpay', ah(async (req, res) => {
       await client.query(
         `UPDATE bills SET status = 'unpaid', paid_date = NULL, linked_transaction_id = NULL, linked_existing = false WHERE id = $1`, [b.id]);
       // Paying a recurring bill created next cycle's bill — a duplicate now.
-      if (['monthly', 'quarterly', 'annual'].includes(b.frequency)) {
-        const nextDue = addMonths(toISODate(b.due_date), { monthly: 1, quarterly: 3, annual: 12 }[b.frequency]);
+      const nextDue = cycleDate(b.due_date, b.frequency);
+      if (nextDue) {
         await client.query(
           `DELETE FROM bills WHERE id = (
              SELECT id FROM bills WHERE status = 'unpaid' AND name = $1 AND frequency = $2
@@ -681,8 +684,8 @@ const editBill = ah(async (req, res) => {
     }
     // How often it repeats (Jake, Oct 24: edited from the recurring bills viewer). 'one_time' stops it repeating.
     if (req.body.frequency !== undefined && req.body.frequency !== current.frequency) {
-      if (!['one_time', 'monthly', 'quarterly', 'annual'].includes(req.body.frequency)) {
-        const e = new Error('frequency is one_time, monthly, quarterly or annual'); e.status = 400; throw e;
+      if (!BILL_FREQUENCIES.includes(req.body.frequency)) {
+        const e = new Error(FREQUENCY_ERROR); e.status = 400; throw e;
       }
       await client.query('UPDATE bills SET frequency = $2 WHERE id = $1', [updated.id, req.body.frequency]);
       updated.frequency = req.body.frequency;

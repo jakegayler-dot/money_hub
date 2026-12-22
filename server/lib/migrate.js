@@ -32,6 +32,11 @@ const ENUM_ADDITIONS = [
   `ALTER TYPE inventory_class ADD VALUE IF NOT EXISTS 'forage' BEFORE 'market_livestock'`,
   // Yearly recurring bills (land rent, insurance) — learned from the ledger.
   `ALTER TYPE bill_frequency ADD VALUE IF NOT EXISTS 'annual'`,
+  // Every week and every 14 days (Ashley's car loan, Dec 21), for bills and estimates.
+  `ALTER TYPE bill_frequency ADD VALUE IF NOT EXISTS 'weekly'`,
+  `ALTER TYPE bill_frequency ADD VALUE IF NOT EXISTS 'biweekly'`,
+  `ALTER TYPE estimate_frequency ADD VALUE IF NOT EXISTS 'weekly'`,
+  `ALTER TYPE estimate_frequency ADD VALUE IF NOT EXISTS 'biweekly'`,
 ];
 
 async function migrate() {
