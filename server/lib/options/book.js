@@ -78,7 +78,7 @@ export function structures(legs = []) {
     const e = String(l.expiry);
     if (!byExp.has(e)) byExp.set(e, []);
     byExp.get(e).push({ type: l.type, side: l.side === 'long' ? 'long' : 'short', strike: Number(l.strike), expiry: e, premium: Number(l.premium) || 0,
-      contracts: Math.round(Number(l.contracts)), left: Math.round(Number(l.contracts)), iv: Number(l.iv) > 0 ? Number(l.iv) : null, since: l.since || null });
+      contracts: Math.round(Number(l.contracts)), left: Math.round(Number(l.contracts)), iv: Number(l.iv) > 0 ? Number(l.iv) : null, since: l.since || null, ...(l.net_priced ? { net_priced: true } : {}) });
   }
   const out = [];
   for (const [expiry, ls] of [...byExp.entries()].sort()) {
@@ -141,7 +141,7 @@ function make(kind, expiry, parts) {
     net: r2(net * n * 100), credit: net > 0 ? r2(net * n * 100) : 0, debit: net < 0 ? r2(-net * n * 100) : 0,
     max_loss: maxLoss == null ? null : r2(Math.max(0, -maxLoss)), max_gain: maxGain == null ? null : r2(maxGain),
     breakevens, short_strikes: legs.filter((l) => l.side === 'short').map((l) => ({ type: l.type, strike: l.strike })),
-    missing_premium: legs.some((l) => !(l.premium > 0.005)),
+    missing_premium: legs.some((l) => !(l.premium > 0.005) && !l.net_priced), // net_priced: a 0 that is the other leg's net price
   };
 }
 
@@ -230,7 +230,7 @@ export function journalOnly(held = [], rows = []) {
   }
   const bySym = new Map();
   for (const p of held.filter((x) => x.kind === 'option')) {
-    const leg = { type: p.opt_type, side: p.quantity < 0 ? 'short' : 'long', strike: Number(p.strike), expiry: p.expiry, premium: Number(p.entry) || 0, contracts: Math.abs(Math.round(p.quantity)), since: p.opened };
+    const leg = { type: p.opt_type, side: p.quantity < 0 ? 'short' : 'long', strike: Number(p.strike), expiry: p.expiry, premium: Number(p.entry) || 0, contracts: Math.abs(Math.round(p.quantity)), since: p.opened, ...(p.net_priced ? { net_priced: true } : {}) };
     const k = `${p.symbol}|${legKey(leg)}`;
     const have = had.get(k) || 0;
     had.set(k, Math.max(0, have - leg.contracts));

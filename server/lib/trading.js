@@ -233,7 +233,11 @@ export function roundTrips(fills, asOf = nyDate(new Date())) {
 export function positionsAt(fills, date) {
   const sorted = fills.filter((f) => f.trade_date <= date)
     .sort((a, b) => String(a.filled_at).localeCompare(String(b.filled_at)) || (a.id || 0) - (b.id || 0));
-  const books = new Map(); // key → { f, pos (signed), lots: [{ qty, price }], opened }
+  // Wealthsimple's email gives a spread one net price, kept on the leg the cash follows, with 0 on the other ("<email>:1", "<email>:2").
+  // That 0 is known, not missing (Dec 22: a spread entered with its price still said it had none).
+  const orderOf = (f) => (/^(.+):\d+$/.exec(String(f.fill_id || '')) || [])[1] || null;
+  const priced = new Set(sorted.filter((f) => f.kind === 'option' && Number(f.price) > 0 && f.source !== 'ledger').map(orderOf).filter(Boolean));
+  const books = new Map(); // key → { f, pos (signed), lots: [{ qty, price, net }], opened }
   for (const f of sorted) {
     const key = keyOf(f);
     let b = books.get(key);
@@ -255,7 +259,7 @@ export function positionsAt(fills, date) {
     }
     if (left !== 0) {
       if (b.pos === 0) { b.opened = f.trade_date; b.f = f; }
-      b.lots.push({ qty: Math.abs(left), price: Number(f.price) });
+      b.lots.push({ qty: Math.abs(left), price: Number(f.price), net: priced.has(orderOf(f)) });
       b.pos += left;
     }
   }
@@ -265,7 +269,8 @@ export function positionsAt(fills, date) {
     const qty = b.lots.reduce((t, l) => t + l.qty, 0);
     const entry = qty ? b.lots.reduce((t, l) => t + l.qty * l.price, 0) / qty : null;
     out.push({ key, symbol: b.f.symbol, kind: b.f.kind, opt_type: b.f.opt_type, strike: b.f.strike == null ? null : Number(b.f.strike), expiry: b.f.expiry,
-      direction: b.pos > 0 ? 'long' : 'short', quantity: b.pos, entry: entry == null ? null : Math.round(entry * 10000) / 10000, opened: b.opened });
+      direction: b.pos > 0 ? 'long' : 'short', quantity: b.pos, entry: entry == null ? null : Math.round(entry * 10000) / 10000, opened: b.opened,
+      ...(b.f.kind === 'option' && b.lots.every((l) => l.net) ? { net_priced: true } : {}) });
   }
   return out.sort((a, b) => a.symbol.localeCompare(b.symbol) || (a.kind === b.kind ? 0 : a.kind === 'stock' ? -1 : 1) || String(a.expiry).localeCompare(String(b.expiry))
     || (a.strike || 0) - (b.strike || 0));

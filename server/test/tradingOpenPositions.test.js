@@ -196,3 +196,12 @@ test('3. a stock with no price says so: no P&L made up', () => {
   assert.equal(s.pnl_now, null); assert.equal(s.market_value, null); assert.equal(s.on_margin, false);
   assert.deepEqual(s.checks.map((c) => c.rule), ['no_stop', 'max_loss', 'journal']);
 });
+
+// Dec 22: Andrew enters each Wealthsimple fill email; a spread comes with one net price for both legs.
+test('a spread entered from its email carries its net price on both legs; one booked with no price still says so', () => {
+  const f = (fill_id, side, strike, price, extra = {}) => ({ id: null, fill_id, filled_at: '2026-12-21T15:17:00.000Z', trade_date: '2026-12-21', symbol: 'NVO', kind: 'option', opt_type: 'call', strike, expiry: '2027-01-15', side, quantity: 2, price, effect: 'open', ...extra });
+  const mail = positionsAt([f('1a2992e04b3d7a13:1', 'sell', 40, 0.48), f('1a2992e04b3d7a13:2', 'buy', 42.5, 0)], '2026-12-22');
+  assert.deepEqual(mail.map((p) => [p.strike, p.entry, p.net_priced]), [[40, 0.48, true], [42.5, 0, true]]);
+  const booked = positionsAt([f('ledger:2895:0', 'sell', 40, 0, { source: 'ledger' }), f('ledger:2895:1', 'buy', 42.5, 0, { source: 'ledger' })], '2026-12-22');
+  assert.ok(booked.every((p) => !p.net_priced));
+});

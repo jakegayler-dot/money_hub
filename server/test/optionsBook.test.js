@@ -25,6 +25,7 @@ test('legs become structures: put credit spreads, an iron condor, debit spreads,
   const naked = structures([L('short', 'call', 50, '2026-12-04', 1)]);
   assert.equal(naked[0].kind, 'short_call'); assert.equal(naked[0].max_loss, null);
   assert.equal(structures([L('short', 'put', 38, '2026-11-27', 0.4), L('long', 'put', 33, '2026-11-27', 0)])[0].missing_premium, true);
+  assert.equal(structures([{ ...L('short', 'put', 38, '2026-11-27', 0.4), net_priced: true }, { ...L('long', 'put', 33, '2026-11-27', 0), net_priced: true }])[0].missing_premium, false, 'one net price for the spread');
   assert.equal(sectorOf('SLV'), 'Silver'); assert.equal(sectorOf('XYZ', { sectors: { XYZ: 'Gold' } }), 'Gold');
 });
 
