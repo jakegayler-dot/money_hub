@@ -48,7 +48,7 @@ export default function Tax() {
       </div>
       {err && <div className="notice" style={{ borderColor: 'var(--negative)', color: 'var(--negative)' }}>{err}</div>}
 
-      {inc && <IncomeTax inc={inc} year={year} whatIf={whatIf} setWhatIf={setWhatIf} reload={loadInc} send={send} />}
+      {inc && <IncomeTax key={inc.year} inc={inc} year={year} whatIf={whatIf} setWhatIf={setWhatIf} reload={loadInc} send={send} />}
       <TaxPrograms year={year} />
       <CraMoney year={year} onChanged={() => { loadInc(); loadGst(); }} />
       {gst && <Gst gst={gst} reload={loadGst} send={send} />}
@@ -59,6 +59,7 @@ export default function Tax() {
 function IncomeTax({ inc, year, whatIf, setWhatIf, reload, send }) {
   const [cca, setCca] = useState(inc.cca.override ?? '');
   const [prior, setPrior] = useState(inc.instalment.prior_year_owing ?? '');
+  const [assessed, setAssessed] = useState(inc.instalment.prior_year_status === 'assessed');
   const p = inc.projected;
   const s = inc.scenario;
   const ins = inc.instalment;
@@ -85,7 +86,7 @@ function IncomeTax({ inc, year, whatIf, setWhatIf, reload, send }) {
         <div className="metric-card">
           <div className="metric-label">Instalment due {ins.due}</div>
           <div className={`metric-value${ins.amount && !ins.paid ? ' negative' : ''}`}>{ins.paid ? 'Paid' : money(ins.amount)}</div>
-          <div className="metric-sub">{ins.required ? (s ? 'Uses the what-if below' : 'Two-thirds of the estimate') : 'Not required — tax under $3,000'}</div>
+          <div className="metric-sub">{ins.required ? (ins.amount_from === 'prior_year' ? `Two-thirds of last year's tax (${ins.prior_year_status})` : s ? 'Uses the what-if below' : 'Two-thirds of the estimate') : 'Not required — tax under $3,000'}</div>
         </div>
       </div>
 
@@ -151,11 +152,14 @@ function IncomeTax({ inc, year, whatIf, setWhatIf, reload, send }) {
 
       <div className="panel">
         <div className="panel-header">Inputs for {year}</div>
-        <form className="form-panel" onSubmit={(e) => { e.preventDefault(); save({ cca: cca === '' ? null : Number(cca), prior_year_owing: prior === '' ? null : Number(prior) }); }}>
+        <form className="form-panel" onSubmit={(e) => { e.preventDefault(); save({ cca: cca === '' ? null : Number(cca), prior_year_owing: prior === '' ? null : Number(prior), prior_year_assessed: assessed }); }}>
           <div className="field"><label>CCA claim (your accountant's figure)</label>
             <input type="number" min="0" step="0.01" placeholder={`Estimate: ${Math.round(inc.cca.estimate)}`} value={cca} onChange={(e) => setCca(e.target.value)} /></div>
           <div className="field"><label>Last year's net tax owing</label>
-            <input type="number" min="0" step="0.01" placeholder="From last year's assessment" value={prior} onChange={(e) => setPrior(e.target.value)} /></div>
+            <input type="number" min="0" step="0.01" placeholder="From last year's return or assessment" value={prior} onChange={(e) => setPrior(e.target.value)} /></div>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <input type="checkbox" checked={assessed} onChange={(e) => setAssessed(e.target.checked)} /> From CRA's notice of assessment
+          </label>
           <div style={{ display: 'flex', gap: 8 }}><button type="submit">Save</button></div>
           <p className="split-lines" style={{ margin: 0 }}>
             The CCA estimate is each depreciating farm asset on the Assets tab at its Jan 1 value × its rate — book value, not

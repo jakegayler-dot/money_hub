@@ -77,7 +77,7 @@ export async function farmIncomeTax(year, whatIf = {}) {
   const asOf = today < yEnd ? today : yEnd;
 
   const [{ rows: lines }, { rows: contracts }, { rows: bills }, { rows: loanPays }, { rows: accounts }, { rows: assets }, estimates,
-    ccaOverride, priorYear, paid] = await Promise.all([
+    ccaOverride, priorYear, paid, priorAssessed] =await Promise.all([
     // Each line with its transaction's GST spread across split pieces by size.
     pool.query(
       `SELECT l.amount, l.split_id, l.is_capex, l.is_debt_service, l.ledger, l.segment, l.is_segment_split,
@@ -117,6 +117,7 @@ export async function farmIncomeTax(year, whatIf = {}) {
     getSetting(`tax_cca_${year}`, null),
     getSetting(`tax_prior_year_owing_${year}`, null),
     getSetting(`tax_instalment_paid_${year}`, null),
+    getSetting(`tax_prior_year_assessed_${year}`, null),
   ]);
 
   // ---- Actual, Jan 1 to today ----
@@ -252,6 +253,9 @@ export async function farmIncomeTax(year, whatIf = {}) {
     prior_year_method: priorMethod == null ? null : r2(priorMethod),
     amount: basis.tax.total > 3000 ? r2(amount) : 0,
     prior_year_owing: priorYear != null ? Number(priorYear) : null,
+    // Last year's figure is unassessed until it's marked as from the notice of assessment; the estimate always is.
+    prior_year_status: priorYear == null ? null : priorAssessed ? 'assessed' : 'unassessed',
+    amount_from: priorMethod != null && priorMethod < estimateMethod ? 'prior_year' : 'estimate',
     paid: paid || null,
   };
 

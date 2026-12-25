@@ -341,25 +341,59 @@ router.get('/income', ah(async (req, res) => {
   res.json(await farmIncomeTax(yearOf(req.query.year), { defer_sales, prepay_inputs, oia }));
 }));
 
-// Per-year inputs: CCA from your accountant (replaces the estimate), last
-// year's tax owing (for the instalment's prior-year option). Empty clears.
-router.put('/income/settings', ah(async (req, res) => {
-  const year = yearOf(req.body?.year);
-  for (const [field, key] of [['cca', `tax_cca_${year}`], ['prior_year_owing', `tax_prior_year_owing_${year}`]]) {
-    if (req.body[field] === undefined) continue;
-    const v = req.body[field];
-    if (v === null || v === '') await clearSetting(pool, key);
-    else if (Number.isNaN(Number(v)) || Number(v) < 0) return res.status(400).json({ error: `${field} must be a positive number` });
-    else await setSetting(pool, key, Number(v));
+// What a request changes in a year's income tax inputs, checked whole before anything is saved (Andrew #548: a field the
+// route didn't know answered ok and saved nothing). Only the fields sent are changed; null or empty clears a figure.
+const incomeChanges = (body, fields) => {
+  const bad = (msg) => { throw Object.assign(new Error(msg), { status: 400 }); };
+  const b = body || {};
+  const unknown = Object.keys(b).filter((k) => k !== 'year' && !fields.includes(k));
+  if (unknown.length) bad(`Unknown field ${unknown.join(', ')}. This takes year, ${fields.join(', ')}.`);
+  const year = b.year === undefined ? yearOf() : Number(b.year);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) bad('year must be a year, e.g. 2026');
+  const figure = (field) => {
+    const v = b[field];
+    if (v === null || v === '') return null;
+    const n = typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN;
+    if (!Number.isFinite(n) || n < 0) bad(`${field} must be a number, 0 or more`);
+    return n;
+  };
+  const flag = (field) => (typeof b[field] === 'boolean' ? b[field] : bad(`${field} must be true or false`));
+  const set = []; // [settings key, value or null to clear]
+  if (b.cca !== undefined) set.push([`tax_cca_${year}`, figure('cca')]);
+  if (b.prior_year_owing !== undefined) {
+    const owing = figure('prior_year_owing');
+    set.push([`tax_prior_year_owing_${year}`, owing]);
+    // A new figure is unassessed until said otherwise.
+    if (owing == null || b.prior_year_assessed === undefined) set.push([`tax_prior_year_assessed_${year}`, null]);
   }
-  res.json(await farmIncomeTax(year));
+  if (b.prior_year_assessed !== undefined) {
+    const assessed = flag('prior_year_assessed');
+    if (b.prior_year_owing !== null && b.prior_year_owing !== '') set.push([`tax_prior_year_assessed_${year}`, assessed || null]);
+  }
+  if (b.paid !== undefined) {
+    const amount = b.amount === undefined ? null : figure('amount');
+    set.push([`tax_instalment_paid_${year}`, flag('paid') ? { date: b.date || null, amount: amount || null } : null]);
+  } else if (b.date !== undefined || b.amount !== undefined) bad('date and amount go with paid: true');
+  if (!set.length) bad(`Nothing to change. Send ${fields.join(', ')}.`);
+  return { year, set };
+};
+const saveIncome = ({ set }) => withTransaction(async (client) => {
+  for (const [key, value] of set) await (value === null ? clearSetting(client, key) : setSetting(client, key, value));
+});
+
+// Per-year inputs: CCA from your accountant (replaces the estimate), last
+// year's tax owing (for the instalment's prior-year option) and whether that's from the notice of assessment. Empty clears.
+router.put('/income/settings', ah(async (req, res) => {
+  const ch = incomeChanges(req.body, ['cca', 'prior_year_owing', 'prior_year_assessed']);
+  await saveIncome(ch);
+  res.json(await farmIncomeTax(ch.year));
 }));
 
+// The Dec 31 instalment: marked paid (or not), and last year's tax owing. Answers with the instalment as it now stands.
 router.put('/income/instalment', ah(async (req, res) => {
-  const year = yearOf(req.body?.year);
-  if (req.body?.paid) await setSetting(pool, `tax_instalment_paid_${year}`, { date: req.body.date || null, amount: Number(req.body.amount) || null });
-  else await clearSetting(pool, `tax_instalment_paid_${year}`);
-  res.json({ ok: true });
+  const ch = incomeChanges(req.body, ['paid', 'date', 'amount', 'prior_year_owing', 'prior_year_assessed']);
+  await saveIncome(ch);
+  res.json({ ok: true, year: ch.year, instalment: (await farmIncomeTax(ch.year)).instalment });
 }));
 
 export default router;

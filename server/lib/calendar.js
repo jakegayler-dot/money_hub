@@ -86,7 +86,7 @@ export async function taxItems(from, to) {
     const inst = t?.instalment;
     if (dates.inst >= from && dates.inst <= to && inst?.required) {
       out.push({ id: `tax:inst:${y}`, date: dates.inst, kind: 'tax', title: `Farm income tax instalment for ${y} (CRA)`,
-        amount: -r2(paid?.amount ?? inst.amount), done: !!paid, notes: 'Two-thirds of the estimated tax, or of last year\'s — whichever is less. On the Tax tab.', link: '/tax' });
+        amount: -r2(paid?.amount ?? inst.amount), done: !!paid, notes: `Two-thirds of the estimated tax, or of last year's — whichever is less.${inst.prior_year_status === 'unassessed' ? ' Last year\'s figure is unassessed.' : ''} On the Tax tab.`, link: '/tax' });
     }
     if (dates.bal >= from && dates.bal <= to && total != null) {
       const owing = Math.max(0, total - Number(paid?.amount ?? (inst?.required ? inst.amount : 0)));
