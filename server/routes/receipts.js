@@ -24,7 +24,7 @@ const uploadKeyOk = (req) => {
 
 // What kind of file the bytes are (the Content-Type a phone sends isn't
 // always right). Claude reads JPEG, PNG, WebP, GIF and PDF.
-function sniff(buf) {
+export function sniff(buf) {
   if (buf.length < 12) return null;
   if (buf.slice(0, 5).toString() === '%PDF-') return 'application/pdf';
   if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';

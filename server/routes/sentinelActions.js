@@ -20,6 +20,8 @@
 //   POST /api/sentinel/actions/trading/eod    the positions at a close, from the Grok bot
 //   POST /api/sentinel/actions/trading/why    why a trade was taken (Moretti or Claude)
 //   POST /api/sentinel/actions/trading/judgement  a trading day judged (Moretti)
+//   POST /api/sentinel/actions/receipt-file { transaction_id, data_base64 }  a document (PDF or photo) filed on a
+//                                         ledger entry, after Jake's yes in Andrew: not read, nothing on the entry changes
 //   GET  /api/sentinel/actions/trading/day?date=  one day, to judge it; GET …/trading/journal the stats
 import { Router } from 'express';
 import { pool } from '../db.js';
@@ -34,6 +36,8 @@ import { setTaskDone } from '../lib/calendar.js';
 import { loadCalendarDeadlines } from '../lib/sentinel.js';
 import { taskSnapshotItem } from '../lib/sentinelSnapshot.js';
 import { budgetView, setLine, LINES } from '../lib/householdBudget.js';
+import { sniff } from './receipts.js';
+import { toISODate as isoDay } from '../lib/dates.js';
 
 const router = Router();
 router.use(requireActionKey);
@@ -255,6 +259,26 @@ router.post('/purchase', ah(async (req, res) => {
     answer.saved = { id: row.id, name: row.name, replaced: !!old, open: `/cash-flow?whatif=${row.id}` };
   }
   res.json(answer);
+}));
+
+// A document filed on a ledger entry (Jake, Dec 26: a student goes through his business entries for the ones with no
+// receipt; one found in his email goes on the entry once he says yes in Andrew). Kept exactly where it's put: not
+// read, not matched, and nothing on the entry changes. The same file sent twice for an entry is kept once.
+router.post('/receipt-file', ah(async (req, res) => {
+  const txId = Number(req.body?.transaction_id);
+  if (!Number.isInteger(txId) || txId < 1) return res.status(400).json({ error: 'transaction_id: the ledger entry it belongs to.' });
+  const buf = Buffer.from(String(req.body?.data_base64 || ''), 'base64');
+  const mime = buf.length ? sniff(buf) : null;
+  if (!mime || mime === 'heic') return res.status(415).json({ error: 'data_base64: a PDF, JPEG, PNG, WebP or GIF.' });
+  const { rows: [tx] } = await pool.query('SELECT t.date, t.amount, p.name AS payee FROM transactions t LEFT JOIN payees p ON p.id = t.payee_id WHERE t.id = $1', [txId]);
+  if (!tx) return res.status(404).json({ error: 'Transaction not found.' });
+  const { rows: [had] } = await pool.query('SELECT id FROM receipts WHERE transaction_id = $1 AND bytes = $2 AND image = $3', [txId, buf.length, buf]);
+  if (had) return res.json({ ok: true, id: had.id, already: true });
+  const ex = { is_receipt: true, doc_type: 'receipt', party: tx.payee || null, date: isoDay(tx.date), total: Math.abs(Number(tx.amount)), notes: 'Filed from Andrew.' };
+  const { rows: [r] } = await pool.query(
+    `INSERT INTO receipts (source, mime, bytes, image, transaction_id, extracted, status, matched_at)
+     VALUES ('app', $1, $2, $3, $4, $5, 'filed', now()) RETURNING id`, [mime, buf.length, buf, txId, ex]);
+  res.status(201).json({ ok: true, id: r.id });
 }));
 
 router.post('/positions', ah(async (req, res) => {

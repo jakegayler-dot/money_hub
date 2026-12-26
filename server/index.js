@@ -72,6 +72,8 @@ app.use('/api/quicken/import', express.json({ limit: '25mb' }));
 // Ashley's agent files paystubs with its own key (PAYSTUB_API_KEY), stubs and
 // their PDFs in the body: before the JSON parser and the sign-in guard.
 app.use('/api/paystubs/ingest', paystubIngest);
+// A document Andrew files on a ledger entry (a PDF from Jake's email): bigger than the usual limit.
+app.use('/api/sentinel/actions/receipt-file', requireActionKey, express.json({ limit: '25mb' }));
 app.use(express.json());
 
 // Any successful write under /api (including statement ingest paying bills)
