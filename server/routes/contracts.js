@@ -303,7 +303,7 @@ router.post('/ingest', requireIngestKey, ah(async (req, res) => {
          counterparty = EXCLUDED.counterparty,
          delivery_date = EXCLUDED.delivery_date,
          contract_period_end = EXCLUDED.contract_period_end,
-         expected_payment_date = EXCLUDED.expected_payment_date,
+         expected_payment_date = CASE WHEN sale_contracts.payment_date_by_hand THEN sale_contracts.expected_payment_date ELSE EXCLUDED.expected_payment_date END,
          -- Money Hub's own knowledge (a settlement ticket in, a passed delivery
          -- date) isn't undone by a source that still says "open".
          status = CASE WHEN sale_contracts.status = 'delivered' AND EXCLUDED.status = 'open' THEN sale_contracts.status ELSE EXCLUDED.status END,
@@ -401,11 +401,20 @@ router.patch('/:id', ah(async (req, res) => {
     segment: segment ?? current.segment,
     notes: notes ?? current.notes,
   };
+  // A payment date sent on its own words is set by hand and stays through
+  // the source's next push; null (or '') clears it: open, no date (#549).
+  // payment_date_rule: true puts it back on the rule.
+  const byHand = expected_payment_date !== undefined;
+  if (byHand && expected_payment_date && !/^\d{4}-\d{2}-\d{2}$/.test(String(expected_payment_date))) {
+    return res.status(400).json({ error: 'expected_payment_date must be YYYY-MM-DD, or null for no date' });
+  }
+  const backToRule = !byHand && req.body.payment_date_rule === true;
+  const keepsHand = !byHand && !backToRule && current.payment_date_by_hand;
   // If the dates that drive the payment rule changed and no explicit
   // payment date came with them, re-derive: delivery + terms, else the
   // contract period's last day — same rule as everywhere else.
-  merged.expected_payment_date = expected_payment_date
-    ?? ((delivery_date !== undefined || contract_period_end !== undefined)
+  merged.expected_payment_date = byHand ? (expected_payment_date || null) : keepsHand ? current.expected_payment_date
+    : ((backToRule || delivery_date !== undefined || contract_period_end !== undefined)
       ? resolvePaymentDate({
           expected_payment_date: null,
           delivery_date: merged.delivery_date,
@@ -423,11 +432,11 @@ router.patch('/:id', ah(async (req, res) => {
     `UPDATE sale_contracts SET
        commodity = $1, quantity = $2, unit = $3, price_per_unit = $4, total_value = $5,
        counterparty = $6, delivery_date = $7, contract_period_end = $8, expected_payment_date = $9, status = $10,
-       segment = $11, notes = $12
+       segment = $11, notes = $12, payment_date_by_hand = $14
      WHERE id = $13 RETURNING *`,
     [merged.commodity, merged.quantity, merged.unit, merged.price_per_unit, total,
      merged.counterparty, merged.delivery_date, merged.contract_period_end, merged.expected_payment_date, merged.status,
-     merged.segment, merged.notes, req.params.id]
+     merged.segment, merged.notes, req.params.id, byHand || keepsHand]
   );
   res.json(rows[0]);
 }));

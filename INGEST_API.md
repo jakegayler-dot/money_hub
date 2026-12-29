@@ -26,7 +26,7 @@ Committed money in. Array of contracts (no snapshot mode — cancel explicitly).
 | `quantity`, `unit` | recommended | Needed so Money Hub can net contracted grain out of bin inventory |
 | `delivery_date` | when known | The haul date (or the scheduled one). Payment is derived as **delivery + 14 days**. A delivery date that has passed marks the contract delivered. |
 | `contract_period_end` | always | Last day of the delivery window; payment date when no delivery is scheduled |
-| `expected_payment_date` | only if actually known | Ignored whenever a delivery date or period end is present |
+| `expected_payment_date` | only if actually known | Ignored whenever a delivery date or period end is present, and whenever the date was set or cleared by hand in Money Hub |
 | `status` | | `open` · `delivered` · `cancelled`. Quarter Section's own words are fine: `filled`, `completed`, `fulfilled`, `closed`, `hauled` all mean delivered. (`settled` happens in Money Hub when the cash lands.) |
 | `quantity_delivered` | while hauling | Bushels hauled so far. The hauled part is owed 14 days after it's hauled; the rest stays in inventory. All of it hauled = delivered. |
 | `delivered_on` | | Date it was filled, if there's no `delivery_date` |

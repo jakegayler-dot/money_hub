@@ -280,6 +280,44 @@ export const structureOf = (t) => (t.kind === 'stock' ? (t.direction === 'long' 
   : `${t.direction === 'long' ? 'Long' : 'Short'} ${t.opt_type}`);
 const holdBucket = (d) => (d == null ? null : d === 0 ? 'Same day' : d <= 7 ? '1–7 days' : d <= 30 ? '8–30 days' : 'Over 30 days');
 
+/** The order a trade's opening fill came in on: a spread's legs share it ("<order>:1", "<order>:2"). Null for a lone fill. */
+const openOrder = (t) => (/^(.+):\d+$/.exec(String(t.fills?.[0] || '')) || [])[1] || null;
+const spreadName = (legs) => {
+  const types = new Set(legs.map((t) => t.opt_type));
+  const name = types.size === 1 ? `${legs[0].opt_type[0].toUpperCase()}${legs[0].opt_type.slice(1)} ` : '';
+  if (new Set(legs.map((t) => t.direction)).size === 1) return `${name || (legs[0].direction === 'long' ? 'Long ' : 'Short ')}${types.size === 2 ? 'strangle' : 'legs'}`;
+  if (legs.length === 4 && types.size === 2) return 'Iron condor';
+  return `${name}${new Set(legs.map((t) => t.expiry)).size > 1 ? 'calendar' : 'spread'}`.replace(/^./, (c) => c.toUpperCase());
+};
+
+/**
+ * The trades as he placed them (pure). #599 (Dec 29): roundTrips follows each contract by itself, so the stats counted every leg
+ * of a spread as a trade of its own, with its win rate and expectancy worked out on halves of trades. Option legs opened on one
+ * order and on the same stock are one trade: their P&L added together, so the net never changes. Only trades of one status are
+ * joined, so a leg still open stays out of the closed figures. Stock and single contracts pass through as they are.
+ */
+export function wholeTrades(trades) {
+  const groups = new Map();
+  for (const t of trades) {
+    const order = t.kind === 'option' && !t.unmatched ? openOrder(t) : null;
+    const k = order ? `${order}|${t.symbol}|${t.status}` : t;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(t);
+  }
+  return [...groups.values()].map((legs) => {
+    if (legs.length === 1) return legs[0];
+    const told = legs.find((t) => t.why) || legs[0];
+    const last = legs.reduce((a, t) => (String(t.closed_at || '') > String(a.closed_at || '') ? t : a));
+    const structure = spreadName(legs);
+    return { ...legs[0], key: legs.map((t) => t.key).join(' / '), structure, opt_type: null, strike: null, direction: null, entry: null, exit: null,
+      pnl: legs.some((t) => t.pnl == null) ? null : r2(legs.reduce((s, t) => s + t.pnl, 0)), fees: r2(legs.reduce((s, t) => s + t.fees, 0)),
+      quantity: Math.max(...legs.map((t) => t.quantity)), closed_at: last.closed_at, close_date: last.close_date, hold_days: last.hold_days,
+      expired: legs.every((t) => t.expired), fills: [...new Set(legs.flatMap((t) => t.fills))],
+      why: told.why, setup: told.setup, why_by: told.why_by, why_fill: told.why_fill, why_fill_id: told.why_fill_id,
+      legs: legs.map((t) => ({ key: t.key, direction: t.direction, quantity: t.quantity, entry: t.entry, exit: t.exit, pnl: t.pnl })) };
+  });
+}
+
 /** Win rate, average win and loss, profit factor, expectancy (pure). */
 export function stats(trades) {
   const done = trades.filter((t) => t.status === 'closed' && t.pnl != null);
@@ -549,14 +587,15 @@ export async function journal({ from = null, to = null } = {}) {
   const inRange = (t) => (t.status !== 'closed' || ((!from || t.close_date >= from) && (!to || t.close_date <= to)));
   const ts = trades.filter(inRange);
   const closed = ts.filter((t) => t.status === 'closed').sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));
+  const whole = wholeTrades(ts); // a spread is one trade in every figure; closed and open below stay leg by leg
   return {
-    from, to, stats: stats(ts),
-    by_setup: groupStats(ts, (t) => t.setup || (t.why ? 'No setup named' : 'No note yet')),
-    by_structure: groupStats(ts, (t) => t.structure),
-    by_symbol: groupStats(ts, (t) => t.symbol),
-    by_hold: groupStats(ts, (t) => holdBucket(t.hold_days)),
+    from, to, stats: stats(whole),
+    by_setup: groupStats(whole, (t) => t.setup || (t.why ? 'No setup named' : 'No note yet')),
+    by_structure: groupStats(whole, (t) => t.structure),
+    by_symbol: groupStats(whole, (t) => t.symbol),
+    by_hold: groupStats(whole, (t) => holdBucket(t.hold_days)),
     closed, open: ts.filter((t) => t.status === 'open'),
-    unexplained: trades.filter((t) => !t.why && !t.unmatched).map((t) => ({ key: t.key, open_date: t.open_date, fill_id: t.why_fill_id })),
+    unexplained: wholeTrades(trades).filter((t) => !t.why && !t.unmatched).map((t) => ({ key: t.key, open_date: t.open_date, fill_id: t.why_fill_id })),
     possible_duplicates: likelyDuplicates(fills),
     judgements: days.filter((d) => d.judgement && (!from || d.day >= from) && (!to || d.day <= to)).reverse()
       .map((d) => ({ date: d.day, text: d.judgement, grade: d.grade, by: d.judged_by })),

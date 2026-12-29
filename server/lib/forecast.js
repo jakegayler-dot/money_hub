@@ -306,7 +306,7 @@ export async function loadForecast({ months = 12, today = todayISO() } = {}) {
     const farm = businessShare({ segment: c.segment });
     const base = [c.commodity, c.counterparty].filter(Boolean).join(' — ');
     for (const p of contractParts(c, today)) {
-      if (p.date >= endStr) continue;
+      if (!p.date || p.date >= endStr) continue; // no date: cleared by hand, so it's in no month
       add({
         key: `contract:${c.id}${p.part === 'open' ? '' : `:${p.part}`}`, kind: 'contract',
         label: PART_NOTE[p.part] ? `${base} (${PART_NOTE[p.part]})` : base, date: p.date,

@@ -350,6 +350,11 @@ CREATE TABLE IF NOT EXISTS sale_contracts (
 );
 
 ALTER TABLE sale_contracts ADD COLUMN IF NOT EXISTS contract_period_end DATE;
+-- A payment date set by hand stays through the source's next push, and one
+-- cleared by hand stays empty: the contract is open with no date, in no
+-- forecast month (#549).
+ALTER TABLE sale_contracts ADD COLUMN IF NOT EXISTS payment_date_by_hand BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE sale_contracts ALTER COLUMN expected_payment_date DROP NOT NULL;
 
 -- Boot-time enforcement of the payment-date rule for INGESTED contracts
 -- (manual entries are a human's explicit dates and are left alone):

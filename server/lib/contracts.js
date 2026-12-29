@@ -40,7 +40,8 @@ export function contractStatus(word) {
  *              bushels, PAYMENT_DAYS after delivery
  *   open       still to haul: the rest, at the contract's payment date
  * Money already received comes off the earliest pieces first.
- * Each piece: { amount, date, part }.
+ * Each piece: { amount, date, part }. The open piece's date is null when the payment date was cleared by hand (#549, Dec 29):
+ * the money is still owed to come, but nobody knows when, so it belongs to no month.
  */
 export function contractParts(c, today = todayISO()) {
   const total = Number(c.total_value) || 0;
@@ -51,7 +52,7 @@ export function contractParts(c, today = todayISO()) {
   const pieces = [];
   const ticketDate = c.settlement_date ? maxDate(addDays(toISODate(c.settlement_date), SETTLEMENT_DAYS), today) : null;
   const haulDate = maxDate(addDays(toISODate(c.delivery_date) || toISODate(c.delivered_on) || today, PAYMENT_DAYS), today);
-  const due = toISODate(c.expected_payment_date) || today;
+  const due = toISODate(c.expected_payment_date) || (c.payment_date_by_hand ? null : today);
   if (q > 0) {
     const hauledQty = Math.min(q, Math.max(Number(c.quantity_delivered) || 0, ticketQty, delivered ? q : 0));
     // A ticket with no quantity on it stands for everything hauled.
@@ -79,7 +80,8 @@ const maxDate = (a, b) => (a > b ? a : b);
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 
 // The payment-date rule for contracts from a source (manual ones keep the
-// date a person typed). Delivered: the settlement ticket's date +
+// date a person typed, and so does any contract whose payment date was set
+// or cleared by hand: payment_date_by_hand, #549). Delivered: the settlement ticket's date +
 // SETTLEMENT_DAYS once it's in, else delivery + PAYMENT_DAYS. Open: the
 // scheduled delivery + PAYMENT_DAYS, else the period's last day.
 export const PAYMENT_DATE_SQL = `CASE WHEN status = 'delivered'
@@ -99,7 +101,7 @@ export async function applyContractRules(db) {
             OR (quantity > 0 AND quantity_delivered >= quantity * 0.995))`);
   const b = await db.query(
     `UPDATE sale_contracts SET expected_payment_date = ${PAYMENT_DATE_SQL}
-     WHERE source != 'manual' AND status IN ('open', 'delivered') AND ${PAYMENT_DATE_SQL} IS NOT NULL
+     WHERE source != 'manual' AND NOT payment_date_by_hand AND status IN ('open', 'delivered') AND ${PAYMENT_DATE_SQL} IS NOT NULL
        AND expected_payment_date IS DISTINCT FROM ${PAYMENT_DATE_SQL}`);
   return a.rowCount + b.rowCount;
 }
@@ -153,7 +155,8 @@ export async function confirmFromTicket(db, receiptId, ex) {
        settlement_receipts = array_append(settlement_receipts, $4),
        delivered_on = COALESCE(delivered_on, delivery_date, $2::date),
        status = CASE WHEN $6 THEN 'delivered'::contract_status ELSE status END,
-       expected_payment_date = CASE WHEN $6 THEN GREATEST($2::date + ${SETTLEMENT_DAYS}, CURRENT_DATE) ELSE expected_payment_date END
+       expected_payment_date = CASE WHEN $6 THEN GREATEST($2::date + ${SETTLEMENT_DAYS}, CURRENT_DATE) ELSE expected_payment_date END,
+       payment_date_by_hand = CASE WHEN $6 THEN false ELSE payment_date_by_hand END
      WHERE id = $1`,
     [c.id, date, round2(ex.total), receiptId, qty, all]);
   await db.query('UPDATE receipts SET contract_id = COALESCE(contract_id, $2) WHERE id = $1', [receiptId, c.id]);

@@ -220,7 +220,7 @@ export default function Contracts() {
                   <tr className={`contract-row${expanded ? ' expanded' : ''}`} tabIndex={0} aria-expanded={expanded}
                     onClick={() => setOpenId(expanded ? null : c.id)}
                     onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(expanded ? null : c.id); }}>
-                    <td className="nowrap"><span aria-hidden="true" className="caret">{expanded ? '▾' : '▸'}</span> {c.expected_payment_date?.slice(0, 10) || '—'}</td>
+                    <td className="nowrap"><span aria-hidden="true" className="caret">{expanded ? '▾' : '▸'}</span> {c.expected_payment_date?.slice(0, 10) || 'No date'}</td>
                     <td>
                       <strong className="contract-name">{c.commodity}</strong>{c.counterparty ? <span className="contract-buyer"> · {c.counterparty}</span> : null}
                       {c.delivery_date && <div className="split-lines">Delivery {c.delivery_date.slice(0, 10)}</div>}
@@ -228,7 +228,7 @@ export default function Contracts() {
                         <div className="split-lines">Hauled {Number(c.quantity_delivered).toLocaleString('en-CA')} of {Number(c.quantity).toLocaleString('en-CA')} {c.unit || ''}</div>
                       )}
                       {(c.parts || []).length > 1 || (c.parts || []).some((p) => p.part !== 'open') ? (c.parts || []).map((p) => (
-                        <div className="split-lines" key={p.part}>{PART_LABEL[p.part]}: {money(p.amount)} · {p.date}</div>
+                        <div className="split-lines" key={p.part}>{PART_LABEL[p.part]}: {money(p.amount)} · {p.date || 'no date'}</div>
                       )) : null}
                     </td>
                     <td className="nowrap">{c.quantity ? `${Number(c.quantity)} ${c.unit || ''}${c.price_per_unit ? ` @ ${unitPrice(Number(c.price_per_unit))}` : ''}` : '—'}</td>
