@@ -367,6 +367,9 @@ router.post('/:id/unsettle', ah(async (req, res) => {
   res.json(c);
 }));
 
+const CONTRACT_FIELDS = new Set(['commodity', 'quantity', 'unit', 'price_per_unit', 'total_value', 'counterparty', 'delivery_date', 'contract_period_end',
+  'expected_payment_date', 'status', 'segment', 'notes', 'payment_terms_days', 'payment_date_rule']);
+
 // Same guardrail as bills: a settled contract's numbers are locked — its
 // transaction already moved money. Unsettle first to correct them.
 router.patch('/:id', ah(async (req, res) => {
@@ -375,6 +378,10 @@ router.patch('/:id', ah(async (req, res) => {
     delivery_date, contract_period_end, expected_payment_date, status, segment, notes,
     payment_terms_days,
   } = req.body;
+
+  // A field this can't change is refused, never answered ok (#549).
+  const unknown = Object.keys(req.body || {}).filter((k) => !CONTRACT_FIELDS.has(k));
+  if (unknown.length) return res.status(400).json({ error: `Can't change ${unknown.join(', ')} here. What can be: ${[...CONTRACT_FIELDS].join(', ')}.` });
 
   const { rows: currentRows } = await pool.query('SELECT * FROM sale_contracts WHERE id = $1', [req.params.id]);
   if (!currentRows.length) return res.status(404).json({ error: 'not found' });

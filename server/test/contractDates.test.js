@@ -65,6 +65,7 @@ test('a payment date set by hand stays through the next push and startup; cleare
   await send('PATCH', `/c/${id}`, { payment_date_rule: true });
   assert.equal(toISODate((await row(id)).expected_payment_date), addDays(T, 40));
   assert.equal((await send('PATCH', `/c/${id}`, { expected_payment_date: 'soon' })).status, 400);
+  assert.equal((await send('PATCH', `/c/${id}`, { expected_date: null })).status, 400, 'a field it cannot change is an error, not ok');
 });
 
 test('a spread or condor counts once, its net unchanged; single legs and stock as they were', () => {
@@ -87,10 +88,14 @@ test('a spread or condor counts once, its net unchanged; single legs and stock a
   assert.equal(whole.length, 4);
   assert.equal(stats(whole).net, stats(trades).net);
   assert.equal(stats(whole).trades, 4);
-  const spread = whole.find((t) => t.structure === 'Call spread');
+  const spread = whole.find((t) => t.structure === 'Call debit spread');
   assert.equal(spread.pnl, 50);
   assert.equal(spread.close_date, '2026-12-03');
   assert.equal(whole.find((t) => t.structure === 'Iron condor').legs.length, 4);
   const net = (ts) => Object.fromEntries(groupStats(ts, (t) => t.symbol).map((g) => [g.label, g.net]));
   assert.deepEqual(net(whole), net(trades));
+  // A leg still open: the spread isn't counted as closed.
+  const half = wholeTrades(roundTrips(fills.filter((f) => f.fill_id !== 'c'), '2026-12-05').trades);
+  assert.equal(half.find((t) => t.structure === 'Call debit spread').status, 'open');
+  assert.equal(stats(half).trades, 3);
 });

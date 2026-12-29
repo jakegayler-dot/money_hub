@@ -105,12 +105,12 @@ export async function taxPrograms(year = Number(todayISO().slice(0, 4))) {
   add({
     id: 'fuel-charge-farmers', who: 'farm', level: 'Federal', kind: 'Refundable credit',
     name: 'Return of fuel charge proceeds to farmers — last year: 2025',
-    what: 'A refundable credit for farms in carbon-tax provinces, paid on eligible farming expenses. The consumer carbon price ended April 1, 2025, and for 2025 CRA only pays it (line 47556) on a fiscal period that began in 2024 and ended in 2025. A farm on the calendar year gets nothing for 2025; 2024 was its last year.',
-    status: 'no', value: 0, verified: '2026-12-29',
-    value_note: 'Nothing for 2025: the farm year is the calendar year, so none of it began in 2024.',
-    claim: 'Nothing to file for 2025. If 2024\'s credit was missed on that return, ask your accountant for an adjustment (T1-ADJ) with Form T2043.',
+    what: 'A refundable credit that returned fuel charge proceeds to farms. The fuel charge ended April 1, 2025. On 2025 returns CRA allows it only for a fiscal period that began in 2024 and ended in 2025, so a calendar-year farm gets nothing for 2025, and there is nothing for 2026.',
+    status: 'no', value: null, verified: '2026-12-28',
+    value_note: '$0 for 2025: the farm files on the calendar year.',
+    claim: null,
     sources: ['https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/about-your-tax-return/tax-return/completing-a-tax-return/deductions-credits-expenses/deductions-credits-expenses/line-47556-other-refundable-credits.html',
-      'https://www.canada.ca/en/department-finance/programs/tax-policy/tax-credit-payment-rates-return-fuel-charge-proceeds-farmers-2024-25-2025-26.html'],
+      'https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/t2043/t2043-25e.pdf'],
   });
   const agri = f.farm.revenuePrev ? r0(f.farm.revenuePrev * 0.01) : null;
   add({

@@ -282,37 +282,42 @@ const holdBucket = (d) => (d == null ? null : d === 0 ? 'Same day' : d <= 7 ? '1
 
 /** The order a trade's opening fill came in on: a spread's legs share it ("<order>:1", "<order>:2"). Null for a lone fill. */
 const openOrder = (t) => (/^(.+):\d+$/.exec(String(t.fills?.[0] || '')) || [])[1] || null;
+/** What a spread is called: "Put credit spread", "Call debit spread", "Iron condor", … Credit or debit by the cash at the opening. */
 const spreadName = (legs) => {
   const types = new Set(legs.map((t) => t.opt_type));
-  const name = types.size === 1 ? `${legs[0].opt_type[0].toUpperCase()}${legs[0].opt_type.slice(1)} ` : '';
-  if (new Set(legs.map((t) => t.direction)).size === 1) return `${name || (legs[0].direction === 'long' ? 'Long ' : 'Short ')}${types.size === 2 ? 'strangle' : 'legs'}`;
+  const type = types.size === 1 ? legs[0].opt_type : null;
+  const cap = (x) => x.replace(/^./, (c) => c.toUpperCase());
+  if (new Set(legs.map((t) => t.direction)).size === 1) return cap(`${legs[0].direction} ${type ? `${type}s` : new Set(legs.map((t) => t.strike)).size === 1 ? 'straddle' : 'strangle'}`);
   if (legs.length === 4 && types.size === 2) return 'Iron condor';
-  return `${name}${new Set(legs.map((t) => t.expiry)).size > 1 ? 'calendar' : 'spread'}`.replace(/^./, (c) => c.toUpperCase());
+  if (new Set(legs.map((t) => t.expiry)).size > 1) return cap(`${type ? `${type} ` : ''}calendar`);
+  const cash = legs.reduce((s, t) => s + (t.direction === 'short' ? 1 : -1) * (t.entry || 0) * t.quantity, 0);
+  const way = Math.abs(cash) < 1e-9 ? '' : cash > 0 ? 'credit ' : 'debit ';
+  return cap(`${type ? `${type} ` : ''}${way}${legs.length > 2 && !type ? 'combination' : 'spread'}`);
 };
 
 /**
  * The trades as he placed them (pure). #599 (Dec 29): roundTrips follows each contract by itself, so the stats counted every leg
  * of a spread as a trade of its own, with its win rate and expectancy worked out on halves of trades. Option legs opened on one
- * order and on the same stock are one trade: their P&L added together, so the net never changes. Only trades of one status are
- * joined, so a leg still open stays out of the closed figures. Stock and single contracts pass through as they are.
+ * order and on the same stock are one trade, its P&L theirs added together; it's closed when its last leg is, so a spread with a
+ * leg still open isn't counted yet. Stock and single contracts pass through as they are.
  */
 export function wholeTrades(trades) {
   const groups = new Map();
   for (const t of trades) {
     const order = t.kind === 'option' && !t.unmatched ? openOrder(t) : null;
-    const k = order ? `${order}|${t.symbol}|${t.status}` : t;
+    const k = order ? `${order}|${t.symbol}` : t;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   }
   return [...groups.values()].map((legs) => {
     if (legs.length === 1) return legs[0];
     const told = legs.find((t) => t.why) || legs[0];
+    const open = legs.some((t) => t.status !== 'closed');
     const last = legs.reduce((a, t) => (String(t.closed_at || '') > String(a.closed_at || '') ? t : a));
-    const structure = spreadName(legs);
-    return { ...legs[0], key: legs.map((t) => t.key).join(' / '), structure, opt_type: null, strike: null, direction: null, entry: null, exit: null,
+    return { ...legs[0], key: legs.map((t) => t.key).join(' / '), structure: spreadName(legs), opt_type: null, strike: null, direction: null, entry: null, exit: null,
+      status: open ? 'open' : 'closed', closed_at: open ? null : last.closed_at, close_date: open ? null : last.close_date, hold_days: open ? null : last.hold_days,
       pnl: legs.some((t) => t.pnl == null) ? null : r2(legs.reduce((s, t) => s + t.pnl, 0)), fees: r2(legs.reduce((s, t) => s + t.fees, 0)),
-      quantity: Math.max(...legs.map((t) => t.quantity)), closed_at: last.closed_at, close_date: last.close_date, hold_days: last.hold_days,
-      expired: legs.every((t) => t.expired), fills: [...new Set(legs.flatMap((t) => t.fills))],
+      quantity: Math.max(...legs.map((t) => t.quantity)), expired: legs.every((t) => t.expired), fills: [...new Set(legs.flatMap((t) => t.fills))],
       why: told.why, setup: told.setup, why_by: told.why_by, why_fill: told.why_fill, why_fill_id: told.why_fill_id,
       legs: legs.map((t) => ({ key: t.key, direction: t.direction, quantity: t.quantity, entry: t.entry, exit: t.exit, pnl: t.pnl })) };
   });
@@ -587,7 +592,7 @@ export async function journal({ from = null, to = null } = {}) {
   const inRange = (t) => (t.status !== 'closed' || ((!from || t.close_date >= from) && (!to || t.close_date <= to)));
   const ts = trades.filter(inRange);
   const closed = ts.filter((t) => t.status === 'closed').sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));
-  const whole = wholeTrades(ts); // a spread is one trade in every figure; closed and open below stay leg by leg
+  const whole = wholeTrades(trades).filter(inRange); // a spread is one trade in every figure; closed and open below stay leg by leg
   return {
     from, to, stats: stats(whole),
     by_setup: groupStats(whole, (t) => t.setup || (t.why ? 'No setup named' : 'No note yet')),
