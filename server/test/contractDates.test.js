@@ -115,7 +115,7 @@ test('a cull with no sale booked is listed, not counted as landing today (#570)'
 });
 
 test('a stop reached only by the model is said as modelled, not as a fact (#592)', () => {
-  const legs = (iv) => [{ side: 'short', type: 'put', strike: 38, expiry: '2026-11-27', contracts: 1, price: 0.42, iv }, { side: 'long', type: 'put', strike: 32, expiry: '2026-11-27', contracts: 1, price: 0.02, iv }];
+  const legs = (iv) => [{ side: 'short', type: 'put', strike: 38, expiry: '2026-11-27', contracts: 1, premium: 0.42, iv }, { side: 'long', type: 'put', strike: 32, expiry: '2026-11-27', contracts: 1, premium: 0.02, iv }];
   const stop = (iv) => ruleChecks(structures(legs(iv))[0], 36, { now: new Date('2026-11-24T20:00:00Z'), settings: DEFAULTS }).checks.find((c) => c.rule === 'stop');
   assert.equal(stop(null).level, 'warn');
   assert.match(stop(null).text, /^Modelled, not a live price/);
