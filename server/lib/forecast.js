@@ -28,7 +28,7 @@ import { pool, getSetting } from '../db.js';
 import { loadNetting } from './cropPlanNetting.js';
 import { RENT_SQL, projectRent } from './rentProjection.js';
 import { ACTUAL_SQL, PURCHASE_IDS_SQL, agriInvestFlows } from './agriInvest.js';
-import { occurrences, signedAmount, activeEstimates } from './estimates.js';
+import { occurrences, signedAmount, allActiveEstimates, undatedCull } from './estimates.js';
 import { inventorySales } from './inventoryForecast.js';
 import { loadBalanceSheet } from './balanceSheet.js';
 import { businessShare, ownerWeights } from './segments.js';
@@ -232,7 +232,7 @@ export async function loadForecast({ months = 12, today = todayISO() } = {}) {
   const { endStr } = lwin;
   const { y0 } = win;
 
-  const [accounts, billRows, loanRows, contractRows, cardRows, estimates, inv, sheet, taxY0, settings] = await Promise.all([
+  const [accounts, billRows, loanRows, contractRows, cardRows, everyEstimate, inv, sheet, taxY0, settings] = await Promise.all([
     pool.query(`SELECT id, name, ledger, account_type, opening_balance, fee_amount, fee_frequency, segment, is_segment_split,
                        segment_grain_pct, segment_livestock_pct, segment_jake_pct, segment_ashley_pct
                 FROM accounts ORDER BY ledger, account_type, name`),
@@ -257,7 +257,7 @@ export async function loadForecast({ months = 12, today = todayISO() } = {}) {
       `SELECT s.due_date, GREATEST(s.statement_balance - COALESCE(s.paid_amount, 0), 0) AS amount, cc.id AS card_id, cc.name AS card, cc.segment
        FROM (${LATEST_STATEMENTS_SQL}) s JOIN credit_cards cc ON cc.id = s.credit_card_id
        WHERE s.paid = false AND cc.status = 'active' AND s.due_date < $1`, [endStr]),
-    activeEstimates(),
+    allActiveEstimates(),
     inventorySales(),
     loadBalanceSheet(),
     farmIncomeTax(y0).catch((e) => { console.error('Tax projection unavailable for the forecast:', e.message); return null; }),
@@ -270,6 +270,9 @@ export async function loadForecast({ months = 12, today = todayISO() } = {}) {
       getSetting('gst_filing_frequency', 'quarterly'),
     ]),
   ]);
+  // Culls with no sale booked are listed as undated, not counted (#570).
+  const estimates = everyEstimate.filter((e) => !undatedCull(e, today));
+  for (const e of everyEstimate) if (undatedCull(e, today)) inv.undated.push({ id: `est:${e.id}`, name: `${e.name}, no sale booked`, amount: r2(e.amount) });
   const [floorDaysSetting, floorCapSetting, paidY0, priorOwingY0, paidPrev, gstFreq] = settings;
   const [splits, payers] = await Promise.all([ownerSplits(today), cardPayers()]);
   const own = (row) => ownersOf(row, splits);

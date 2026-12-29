@@ -163,7 +163,10 @@ export function ruleChecks(st, S, { now = new Date(), settings = DEFAULTS } = {}
   const d0 = (v) => `US$${Math.round(v).toLocaleString('en-US')}`;
   if (st.credit > 0) {
     if (pnl >= st.credit * settings.profit_take_pct / 100) out.push({ level: 'good', rule: 'profit', text: `${settings.profit_take_pct}% of the credit is in (${d0(pnl)} of ${d0(st.credit)}): your rule is to close it.` });
-    if (closeCost >= st.credit * settings.stop_multiple) out.push({ level: 'bad', rule: 'stop', text: `It would cost ${d0(closeCost)} to close, over ${settings.stop_multiple}× the ${d0(st.credit)} credit: your stop.` });
+    if (closeCost >= st.credit * settings.stop_multiple) out.push({ level: 'bad', rule: 'stop', ...(st.legs.some((l) => !(l.iv > 0))
+      // No option prices for it: the cost is the model's at an assumed volatility, so it's a reason to look, not a fact (#592).
+      ? { level: 'warn', modelled: true, text: `Modelled, not a live price: at an assumed 50% volatility it would cost about ${d0(closeCost)} to close, over ${settings.stop_multiple}× the ${d0(st.credit)} credit (your stop). Check the live option quotes before acting.` }
+      : { text: `It would cost ${d0(closeCost)} to close, over ${settings.stop_multiple}× the ${d0(st.credit)} credit: your stop.` }) });
   }
   for (const k of st.short_strikes) {
     const through = k.type === 'put' ? S < k.strike : S > k.strike;

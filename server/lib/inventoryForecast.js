@@ -21,7 +21,7 @@
 
 import { pool, getSetting } from '../db.js';
 import { loadBalanceSheet, inventoryOwnerRow } from './balanceSheet.js';
-import { activeEstimates } from './estimates.js';
+import { activeEstimates, undatedCull } from './estimates.js';
 import { toISODate, todayISO } from './dates.js';
 
 export const FORECAST_CLASSES = ['crop', 'market_livestock'];
@@ -94,6 +94,12 @@ export async function inventorySales() {
     if (!FORECAST_CLASSES.includes(it.item_class)) continue;
     const value = Number(it.counted_value) || 0;
     if (value <= 0.005) continue;
+    const label = `${it.commodity}${it.location ? ` — ${it.location}` : ''} (in inventory)`;
+    // A cull with no sale booked comes dated the day it's sent (estimates.js undatedCull, #570): no date, not counted.
+    if (undatedCull({ source: it.source, commodity: it.commodity, expected_sale_date: it.expected_sale_date || today }, today)) {
+      undated.push({ id: it.id, name: `${label}, no sale booked`, amount: Math.round(value * 100) / 100 });
+      continue;
+    }
     const own = it.expected_sale_date ? toISODate(it.expected_sale_date) : null;
     let date = null;
     let basis = null;
@@ -105,7 +111,6 @@ export async function inventorySales() {
     if (!date && fallbackDate) { date = fallbackDate; basis = 'fallback'; }
     const ready = it.item_class === 'market_livestock' ? sellableFrom(it.born_on) : null;
     if (date && ready && date < ready) { date = ready; basis = '6 months old'; }
-    const label = `${it.commodity}${it.location ? ` — ${it.location}` : ''} (in inventory)`;
     if (!date) { undated.push({ id: it.id, name: label, amount: Math.round(value * 100) / 100 }); continue; }
     items.push({
       id: `inv-${it.id}`, inventory_id: it.id, name: label, commodity: it.commodity,

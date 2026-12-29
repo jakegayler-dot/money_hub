@@ -142,7 +142,7 @@ function Estimates({ onChange }) {
           {fromInv.undated.length > 0 && (
             <p style={{ fontSize: 12, color: 'var(--negative)', margin: 0, padding: '10px 20px 0' }}>
               {fromInv.undated.length} item{fromInv.undated.length > 1 ? 's' : ''} ({money(fromInv.undated.reduce((t, u) => t + u.amount, 0))})
-              {' '}left out of the forecast — no sale date. Set a fallback sell-by date on the Assets tab.
+              {' '}left out of the forecast: no sale date. A cull counts once its sale is booked; for the rest, set a fallback sell-by date on the Assets tab.
             </p>
           )}
         </div>

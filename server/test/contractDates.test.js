@@ -12,6 +12,8 @@ import contractsRoute from '../routes/contracts.js';
 import { applyContractRules, contractParts } from '../lib/contracts.js';
 import { loadForecast } from '../lib/forecast.js';
 import { addDays, todayISO, toISODate } from '../lib/dates.js';
+import { undatedCull } from '../lib/estimates.js';
+import { ruleChecks, structures, DEFAULTS } from '../lib/options/book.js';
 import { wholeTrades, roundTrips, readFills, stats, groupStats } from '../lib/trading.js';
 
 process.env.INGEST_API_KEY = 'test-key';
@@ -98,4 +100,24 @@ test('a spread or condor counts once, its net unchanged; single legs and stock a
   const half = wholeTrades(roundTrips(fills.filter((f) => f.fill_id !== 'c'), '2026-12-05').trades);
   assert.equal(half.find((t) => t.structure === 'Call debit spread').status, 'open');
   assert.equal(stats(half).trades, 3);
+});
+
+test('a cull with no sale booked is listed, not counted as landing today (#570)', async () => {
+  const cull = { source: 'cattle-manager', name: 'Cull cow sales', updated_at: new Date().toISOString() };
+  assert.equal(undatedCull({ ...cull, start_date: T }, T), true);
+  assert.equal(undatedCull({ ...cull, start_date: addDays(T, 20) }, T), false, 'a date ahead is a real one');
+  assert.equal(undatedCull({ ...cull, name: 'Calf sales', start_date: T }, T), false);
+  await db.query(`INSERT INTO cash_estimates (source, external_id, name, direction, amount, start_date, segment) VALUES
+    ('cattle-manager', 'c-now', 'Cull cow sales', 'inflow', 500, $1, 'livestock'), ('cattle-manager', 'c-later', 'Cull cow sales', 'inflow', 700, $2, 'livestock')`, [T, addDays(T, 20)]);
+  const f = await loadForecast({ months: 12 });
+  assert.deepEqual(f.flows.filter((x) => x.label === 'Cull cow sales').map((x) => x.amount), [700]);
+  assert.deepEqual(f.inventory.undated.map((x) => x.amount), [500]);
+});
+
+test('a stop reached only by the model is said as modelled, not as a fact (#592)', () => {
+  const legs = (iv) => [{ side: 'short', type: 'put', strike: 38, expiry: '2026-11-27', contracts: 1, price: 0.42, iv }, { side: 'long', type: 'put', strike: 32, expiry: '2026-11-27', contracts: 1, price: 0.02, iv }];
+  const stop = (iv) => ruleChecks(structures(legs(iv))[0], 36, { now: new Date('2026-11-24T20:00:00Z'), settings: DEFAULTS }).checks.find((c) => c.rule === 'stop');
+  assert.equal(stop(null).level, 'warn');
+  assert.match(stop(null).text, /^Modelled, not a live price/);
+  assert.equal(stop(0.5).level, 'bad');
 });
